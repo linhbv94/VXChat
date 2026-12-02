@@ -39,6 +39,26 @@ test('navbar compact mode requires explicit setup plus canonical Messenger conve
   for (const url of ['https://www.facebook.com/', 'https://www.facebook.com/login.php', 'https://www.facebook.com/checkpoint/', 'https://facebook.com.evil.test/messages/t/123', 'https://www.facebook.com:444/messages/t/123']) assert.equal(compactAllowed(url, true), false);
   assert.equal(compactAllowed('https://www.facebook.com/messages/t/123', false), false);
   assert.equal(navigationDecision('messenger', 'https://www.facebook.com/', { phase: 'client_ready', currentURL: 'https://www.facebook.com/messages/t/123', setupConfirmed: false }), 'allow');
+  const gateURL = 'https://www.facebook.com/index.php?next=https%3A%2F%2Fwww.facebook.com%2Fmessages%2Ft&deoia=1&no_universal_links=1';
+  assert.equal(require('../src/core/workflow').routeStage('messenger', gateURL), 'auth');
+  assert.equal(navigationDecision('messenger', gateURL, { phase: 'client_ready', currentURL: 'https://www.facebook.com/messages/t', setupConfirmed: true, redirected: true }), 'allow');
+  for (const authURL of [
+    'https://www.facebook.com/two_step_verification/two_factor/',
+    'https://www.facebook.com/authentication/',
+    'https://www.facebook.com/challenge/',
+    'https://www.facebook.com/account/status/',
+    'https://www.facebook.com/privacy/consent/',
+    'https://auth.meta.com/login'
+  ]) {
+    assert.equal(require('../src/core/workflow').routeStage('messenger', authURL), 'auth');
+    assert.equal(navigationDecision('messenger', authURL, { phase: 'client_ready', currentURL: 'https://www.facebook.com/messages/t', setupConfirmed: true }), 'allow');
+  }
+  assert.equal(navigationDecision('messenger', 'https://accountscenter.facebook.com/', { phase: 'client_ready', currentURL: 'https://www.facebook.com/messages/t', setupConfirmed: true, redirected: true }), 'allow');
+  assert.equal(navigationDecision('messenger', 'https://accountscenter.facebook.com/', { phase: 'client_ready', currentURL: 'https://www.facebook.com/messages/t', setupConfirmed: true, redirected: false }), 'external');
+  assert.equal(navigationDecision('messenger', 'https://www.facebook.com/index.php', { phase: 'client_ready', currentURL: 'https://www.facebook.com/messages/t', setupConfirmed: true }), 'external');
+  assert.equal(navigationDecision('messenger', 'https://www.facebook.com/index.php?next=https%3A%2F%2Fwww.facebook.com%2Fwatch', { phase: 'client_ready', currentURL: 'https://www.facebook.com/messages/t', setupConfirmed: true }), 'external');
+  assert.equal(navigationDecision('messenger', 'https://www.facebook.com/index.php?next=%2Fcheckpoint%2F956%2F', { phase: 'client_ready', currentURL: 'https://www.facebook.com/messages/t', setupConfirmed: true }), 'allow');
+  assert.equal(navigationDecision('messenger', 'https://www.facebook.com/index.php?next=%2F%2Fevil.test%2Fmessages%2Ft', { phase: 'client_ready', currentURL: 'https://www.facebook.com/messages/t', setupConfirmed: true }), 'external');
 });
 test('late CSS insertion is removed if setup is revoked before it resolves', async () => {
   let finish; const removed = [];

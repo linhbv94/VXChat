@@ -1,9 +1,10 @@
 'use strict';
 const { navigationKind, httpsURL, externalWebURL, ownedBlobURL } = require('./services');
-const { serviceScopeDecision, AUTH_PATH, MESSENGER_CHAT_PATH } = require('./service_scope');
+const { serviceScopeDecision, messengerRoute, AUTH_PATH, MESSENGER_CHAT_PATH, META_AUTH_HOSTS } = require('./service_scope');
 function routeStage(serviceID, value) {
   const url = httpsURL(value);
   if (!url) return value === 'about:blank' ? 'blank' : 'unknown';
+  if (serviceID === 'messenger' && (messengerRoute(value) === 'auth' || (META_AUTH_HOSTS.includes(url.hostname) && !url.port))) return 'auth';
   const kind = navigationKind(serviceID, value);
   if (kind === 'auth' || (kind === 'service' && AUTH_PATH.test(url.pathname))) return 'auth';
   if (kind !== 'service') return 'external';
@@ -36,7 +37,7 @@ function navigationDecision(serviceID, value, { auxiliary = false, currentURL = 
     if (kind === 'service' || kind === 'auth') return 'allow';
     return redirected ? 'recover' : 'external';
   }
-  const scoped = serviceScopeDecision(serviceID, value, { confirmed: setupConfirmed, purpose, authFlow: authFlow || (phase === 'authenticating' && routeStage(serviceID, currentURL) === 'auth') });
+  const scoped = serviceScopeDecision(serviceID, value, { confirmed: setupConfirmed, purpose, authFlow: authFlow || (phase === 'authenticating' && routeStage(serviceID, currentURL) === 'auth'), redirected });
   if (scoped) return scoped;
   const url = httpsURL(value);
   if (!url) return externalWebURL(value)?.protocol === 'http:' && !auxiliary && ['browsing', 'client_ready'].includes(phase) ? 'external' : 'block';

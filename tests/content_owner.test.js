@@ -165,3 +165,77 @@ test('a leaked SPA route cannot reset Messenger confirmation and recovery traver
   wc.url = 'https://www.facebook.com/notifications'; wc.emit('did-navigate-in-page', {}, wc.url, true);
   assert.equal(traversed, 0); assert.equal(wc.reloads, 0); assert.equal(owner.snapshot().setup.confirmed, true); assert.equal(owner.workflow.phase, 'client_ready'); owner.dispose();
 });
+
+test('Facebook login-gate redirect resets setup cleanly inside VXChat without opening browser or load_failed', async () => {
+  const { owner, wc } = fixture('messenger'); const opened = [];
+  owner.electron.shell.openExternal = async url => opened.push(url);
+  wc.url = 'https://www.facebook.com/messages/t/123'; wc.emit('did-finish-load'); wc.emit('did-stop-loading'); await owner.confirmSetup();
+  const gateURL = 'https://www.facebook.com/index.php?next=https%3A%2F%2Fwww.facebook.com%2Fmessages%2Ft&deoia=1&no_universal_links=1';
+  let prevented = false;
+  wc.emit('will-redirect', { preventDefault() { prevented = true; } }, gateURL);
+  await tick();
+  assert.equal(prevented, false);
+  assert.deepEqual(opened, []);
+  assert.equal(owner.snapshot().setup.confirmed, false);
+  assert.equal(owner.workflow.phase, 'authenticating');
+  assert.equal(owner.status === 'error', false);
+  owner.dispose();
+});
+
+test('prevented external redirect ERR_FAILED (-2) opens browser without showing load_failed error state', async () => {
+  const { owner, wc } = fixture('messenger'); const opened = [];
+  owner.electron.shell.openExternal = async url => opened.push(url);
+  wc.url = 'https://www.facebook.com/messages/t/123'; wc.emit('did-finish-load'); wc.emit('did-stop-loading'); await owner.confirmSetup();
+  wc.loadURL = async target => {
+    wc.emit('did-start-loading');
+    let prevented = false;
+    wc.emit('will-redirect', { preventDefault() { prevented = true; } }, 'https://www.facebook.com/notifications/');
+    assert.equal(prevented, true);
+    wc.emit('did-stop-loading');
+    throw Object.assign(new Error('ERR_FAILED (-2)'), { code: 'ERR_FAILED', errno: -2, url: target });
+  };
+  await owner.navigateTo('https://www.facebook.com/messages/t/123');
+  await tick();
+  assert.deepEqual(opened, ['https://www.facebook.com/notifications/']);
+  assert.equal(owner.status, 'ready');
+  assert.equal(owner.errorCode, null);
+
+  wc.loadURL = async () => { throw Object.assign(new Error('ERR_INTERNET_DISCONNECTED (-106)'), { code: 'ERR_INTERNET_DISCONNECTED', errno: -106 }); };
+  await owner.navigateTo('https://www.facebook.com/messages/t/down');
+  assert.equal(owner.status, 'error');
+  assert.equal(owner.errorCode, 'load_failed');
+  owner.dispose();
+});
+
+test('Accounts Center server redirect transitions into authenticating cleanly without navigation_blocked on commit', async () => {
+  const { owner, wc } = fixture('messenger'); const opened = [];
+  owner.electron.shell.openExternal = async url => opened.push(url);
+  wc.url = 'https://www.facebook.com/messages/t/123'; wc.emit('did-finish-load'); wc.emit('did-stop-loading'); await owner.confirmSetup();
+  let prevented = false;
+  wc.emit('will-redirect', { preventDefault() { prevented = true; } }, 'https://accountscenter.facebook.com/');
+  assert.equal(prevented, false);
+  wc.url = 'https://accountscenter.facebook.com/'; wc.emit('did-finish-load'); await tick();
+  assert.deepEqual(opened, []);
+  assert.equal(owner.snapshot().setup.confirmed, false);
+  assert.equal(owner.workflow.phase, 'authenticating');
+  assert.equal(owner.issue, null);
+  owner.dispose();
+});
+
+test('late ERR_FAILED (-2) from an aborted external redirect cannot mark a newer navigation as error', async () => {
+  const { owner, wc } = fixture('messenger'); const opened = [];
+  owner.electron.shell.openExternal = async url => opened.push(url);
+  wc.url = 'https://www.facebook.com/messages/t/123'; wc.emit('did-finish-load'); wc.emit('did-stop-loading'); await owner.confirmSetup();
+  wc.emit('will-redirect', { preventDefault() {} }, 'https://www.facebook.com/notifications/');
+  let finish;
+  wc.loadURL = () => new Promise(resolve => { finish = resolve; });
+  const next = owner.navigateTo('https://www.facebook.com/messages/t/456');
+  wc.emit('did-start-loading');
+  wc.emit('did-fail-load', {}, -2, 'ERR_FAILED', 'https://www.facebook.com/messages/t/123', true);
+  wc.url = 'https://www.facebook.com/messages/t/456';
+  wc.emit('did-finish-load'); wc.emit('did-stop-loading');
+  finish(); await next;
+  assert.equal(owner.status, 'ready');
+  assert.equal(owner.errorCode, null);
+  owner.dispose();
+});

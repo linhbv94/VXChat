@@ -3,7 +3,7 @@ let currentTheme = 'system';
 let currentLang = 'vi';
 let savedWorkspace = null;
 let permissionEntries = [];
-let browserPreferences = { zoom_levels:{}, download_directory:null, ask_download_location:true };
+let browserPreferences = { zoom_levels:{}, download_directory:null, ask_download_location:true, background_on_window_close:false };
 
 function applyTheme(theme) {
   currentTheme = theme;
@@ -38,7 +38,7 @@ function renderCommon() {
   document.getElementById('tab-nav-support').textContent = c.support;
   document.getElementById('btn-reset-text').textContent = c.reset; document.getElementById('btn-close-text').textContent = c.close;
   document.getElementById('panel-general').innerHTML = UI.general({ language: currentLang, theme: currentTheme, themes: ['system', 'dark', 'light', 'black'] });
-  const note = document.createElement('p'); note.textContent = en ? 'Reset restores theme, zoom, download preferences and the optional Slack URL. Language, site permissions and sign-in sessions are kept.' : 'Khôi phục theme, zoom, tùy chọn tải xuống và link Slack. Giữ ngôn ngữ, quyền website và phiên đăng nhập.'; document.getElementById('panel-general').append(note);
+  const note = document.createElement('p'); note.textContent = en ? 'Reset restores theme, zoom, download and window preferences, and the optional Slack URL. Language, site permissions and sign-in sessions are kept.' : 'Khôi phục theme, zoom, tùy chọn tải xuống, đóng cửa sổ và link Slack. Giữ ngôn ngữ, quyền website và phiên đăng nhập.'; document.getElementById('panel-general').append(note);
   document.querySelectorAll('input[name="setting-theme"]').forEach(radio => { radio.onchange = () => { if (radio.checked) void command({ action: 'preferences_update', patch: { theme: radio.value } }); }; });
   document.querySelectorAll('input[name="setting-lang"]').forEach(radio => { radio.onchange = () => { if (radio.checked) void command({ action: 'preferences_update', patch: { language: radio.value } }); }; });
   if (focusName) [...document.querySelectorAll('input')].find(el => el.name === focusName && el.value === focusValue)?.focus();
@@ -121,6 +121,8 @@ function renderBrowserPreferences() {
   const folder = document.createElement('p'); folder.id = 'download-directory'; folder.textContent = `${en ? 'Download folder' : 'Thư mục tải xuống'}: ${browserPreferences.download_directory || (en ? 'System Downloads' : 'Downloads của hệ thống')}`; root.append(folder);
   const choose = document.createElement('button'); choose.type = 'button'; choose.id = 'download-directory-choose'; choose.textContent = en ? 'Choose folder…' : 'Chọn thư mục…'; choose.onclick = () => command({ action:'download_directory_choose' }); root.append(choose);
   const ask = document.createElement('label'); ask.className = 'browser-preference-row'; const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.id = 'ask-download-location'; checkbox.checked = browserPreferences.ask_download_location !== false; checkbox.onchange = () => command({ action:'preferences_update',patch:{ ask_download_location:checkbox.checked } }); ask.append(checkbox,document.createTextNode(en ? 'Ask where to save each file' : 'Hỏi nơi lưu mỗi tệp')); root.append(ask);
+  const bgRow = document.createElement('label'); bgRow.className = 'browser-preference-row'; const bgCheck = document.createElement('input'); bgCheck.type = 'checkbox'; bgCheck.id = 'background-on-window-close'; bgCheck.checked = Boolean(browserPreferences.background_on_window_close); bgCheck.onchange = () => command({ action:'preferences_update',patch:{ background_on_window_close:bgCheck.checked } }); bgRow.append(bgCheck,document.createTextNode(en ? 'Keep running in background when closing window' : 'Tiếp tục chạy nền khi đóng cửa sổ')); root.append(bgRow);
+  const bgNote = document.createElement('p'); bgNote.textContent = en ? 'When off (default), closing the window stops active services and reopens with an empty tab bar instead of auto-launching previous apps. When on, closing only hides the window to keep tabs and notifications active.' : 'Khi tắt (mặc định), đóng cửa sổ sẽ dừng các dịch vụ đang chạy và mở lại với thanh tab trống, không tự mở lại các ứng dụng trước đó. Khi bật, đóng cửa sổ chỉ ẩn app để giữ các tab và tiếp tục nhận thông báo.'; root.append(bgNote);
 }
 function businessLabels() {
   renderBrowserPreferences();

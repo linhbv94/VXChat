@@ -11,7 +11,7 @@ function permissionKeys(permission, details, check = false) {
 class SessionPolicy {
   constructor({ session, dialog, window, resolveOwner, contentsFromFrame = () => null, selectDisplaySource = async () => null, permissionStore = new PermissionStore(), downloads = null, systemPreferences = null, getLanguage = () => 'vi' }) {
     Object.assign(this, { session, dialog, window, resolveOwner, contentsFromFrame, selectDisplaySource, permissionStore, downloads, systemPreferences, getLanguage });
-    this.configured = new Map(); this.pending = new Map();
+    this.configured = new Map(); this.pending = new Map(); this.downloadListeners = new Map();
   }
   t(key) { return text(this.getLanguage(), key); }
   context(partition, wc, value, isMainFrame = true) {
@@ -91,12 +91,26 @@ class SessionPolicy {
         ctx.owner.mediaGranted = true; reply({ video: source }); // No implicit system audio.
       } catch { reply({}); }
     });
-    ses.on('will-download', (event, item, wc) => {
+    const onWillDownload = (event, item, wc) => {
       const owner = this.resolveOwner(wc);
       if (!owner || !owner.isLive(owner) || !this.downloads) { event.preventDefault(); return; }
       try { this.downloads.track(owner, item); } catch { event.preventDefault(); }
-    });
+    };
+    ses.on('will-download', onWillDownload);
+    this.downloadListeners.set(ses, onWillDownload);
     this.configured.set(partition, ses); return ses;
+  }
+  dispose() {
+    for (const [ses, onWillDownload] of this.downloadListeners) {
+      try { ses.removeListener?.('will-download', onWillDownload); } catch {}
+      try { ses.setPermissionCheckHandler?.(null); } catch {}
+      try { ses.setPermissionRequestHandler?.(null); } catch {}
+      try { ses.setDevicePermissionHandler?.(null); } catch {}
+      try { ses.setDisplayMediaRequestHandler?.(null); } catch {}
+    }
+    this.downloadListeners.clear();
+    this.configured.clear();
+    this.pending.clear();
   }
 }
 module.exports = { SessionPolicy, permissionKeys };

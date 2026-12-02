@@ -9,12 +9,24 @@ function installNavigationScope(enabled, hosts, purpose, authPattern) {
   delete globalThis[key];
   if (!enabled || !globalThis.navigation) return !!globalThis.navigation;
   const authPath = new RegExp(authPattern,'i');
+  const isLoginGate = u => {
+    if (!['/', '/index.php'].includes(u.pathname)) return false;
+    const next = u.searchParams.get('next');
+    if (!next) return false;
+    if (next.startsWith('//')) return false;
+    try {
+      const target = new URL(next, u.origin);
+      return target.protocol === 'https:' && !target.port && hosts.includes(target.hostname) &&
+        (/^\/(?:messages|messenger_media)(?:\/|$)/.test(target.pathname) || authPath.test(target.pathname) || target.hostname === 'messenger.com' || target.hostname === 'www.messenger.com');
+    } catch { return false; }
+  };
   const outside = value => {
     try {
       const u = new URL(value, location.href);
+      if (u.protocol === 'https:' && !u.port && u.hostname === 'auth.meta.com') return false;
       return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password &&
         !(u.protocol === 'https:' && !u.port && hosts.includes(u.hostname) &&
-          (/^\/(?:messages|messenger_media)(?:\/|$)/.test(u.pathname) || (purpose === 'call' && /^\/(?:groupcall|call|calls|videocall)(?:\/|$)/i.test(u.pathname)) || authPath.test(u.pathname)));
+          (/^\/(?:messages|messenger_media)(?:\/|$)/.test(u.pathname) || (purpose === 'call' && /^\/(?:groupcall|call|calls|videocall)(?:\/|$)/i.test(u.pathname)) || authPath.test(u.pathname) || isLoginGate(u)));
     } catch { return false; }
   };
   let pending = null;

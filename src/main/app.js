@@ -43,9 +43,11 @@ if (qaProfile) {
   app.setPath('userData', path.join(app.getPath('appData'), 'VXChat', 'chromium_v2'));
 }
 let window = null; let engine = null; let preferences; let downloads; let ipc; let windowState = null;
-let quitting = false; let quitPending = false; let chromeHeight = 68; let contentTop = 68;
-let updates = null; let updateNotice = null;
-let downloadPanel = null;
+let policy = null;
+let quitting = false; let quitPending = false; let windowClosing = false; let windowClosePending = false;
+let chromeHeight = 68; let contentTop = 68;
+let updates = null; let updateNotice = null; let initialUpdateChecked = false;
+let downloadPanel = null; let createWindowPromise = null;
 const secondary = new Map();
 const getLanguage = () => preferences?.snapshot().language || 'vi';
 const t = key => text(getLanguage(), key);
@@ -98,8 +100,8 @@ async function recoverable(file, construct, defaults) {
 }
 function buildMenu() {
   const run = work => void work().catch(() => dialog.showErrorBox('VXChat', t('operationFailed')));
-  const active = method => { if (engine.state.active_tab_id) run(() => engine[method](engine.state.active_tab_id)); };
-  const settings = { label: t('settings'), accelerator: 'CmdOrCtrl+,', click: () => openUtility('settings') };
+  const active = method => { if (engine?.state?.active_tab_id) run(() => engine[method](engine.state.active_tab_id)); };
+  const settings = { label: t('settings'), accelerator: 'CmdOrCtrl+,', click: () => void showOrReopenWindow().then(() => { if (window && !window.isDestroyed() && ipc) openUtility('settings'); }) };
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ label: 'VXChat', submenu: [
       { label: t('about'), role: 'about' }, { type: 'separator' }, settings, { type: 'separator' },
@@ -107,12 +109,16 @@ function buildMenu() {
       { label: t('hide'), role: 'hide' }, { label: t('hideOthers'), role: 'hideOthers' }, { label: t('showAll'), role: 'unhide' }, { type: 'separator' }, { label: t('quit'), role: 'quit' }
     ] }] : [{ label: t('file'), submenu: [settings, { label: t('quit'), role: 'quit' }] }]),
     { label: 'Tab', submenu: [
-      { label: t('newTab'), accelerator: 'CmdOrCtrl+T', click: () => Menu.buildFromTemplate(Object.entries(SERVICES).map(([id, s]) => ({ label: s.label, click: () => run(() => engine.add(id)) }))).popup({ window }) },
+      { label: t('newTab'), accelerator: 'CmdOrCtrl+T', click: () => {
+        if (!window || window.isDestroyed() || !engine) { void showOrReopenWindow(); return; }
+        Menu.buildFromTemplate(Object.entries(SERVICES).map(([id, s]) => ({ label: s.label, click: () => run(() => engine.add(id)) }))).popup({ window });
+      } },
       { label: t('closeTab'), accelerator: 'CmdOrCtrl+W', click: () => { const focused = BaseWindow.getFocusedWindow(); if (focused && focused !== window) focused.close(); else active('close'); } },
-      { label: t('nextTab'), accelerator: 'Ctrl+Tab', click: () => run(() => engine.cycle(1)) },
-      { label: t('previousTab'), accelerator: 'Ctrl+Shift+Tab', click: () => run(() => engine.cycle(-1)) },
+      { label: t('nextTab'), accelerator: 'Ctrl+Tab', click: () => run(() => engine?.cycle(1) ?? Promise.resolve()) },
+      { label: t('previousTab'), accelerator: 'Ctrl+Shift+Tab', click: () => run(() => engine?.cycle(-1) ?? Promise.resolve()) },
       { label: t('reload'), accelerator: 'CmdOrCtrl+R', click: () => { const focused = BaseWindow.getFocusedWindow(); if (!focused || focused === window) active('reload'); else if (![...secondary.values()].includes(focused)) electron.webContents.getFocusedWebContents()?.reload(); } },
-      { label: t('home'), click: () => active('home') }, { label: t('downloads'), click: () => openUtility('downloads') }
+      { label: t('home'), click: () => active('home') },
+      { label: t('downloads'), click: () => void showOrReopenWindow().then(() => { if (window && !window.isDestroyed() && downloads && ipc) openUtility('downloads'); }) }
     ] },
     { label: t('edit'), submenu: ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll'].map(role => ({ label: t(role), role })) }, { role: 'windowMenu' }
   ]));
@@ -127,6 +133,10 @@ async function createWindow() {
   const serviceState = await recoverable(serviceFile, () => new ServiceState(serviceFile), initialServiceState); if (!serviceState) return;
   const stateFile = path.join(root, 'tabs_state_v2.json');
   const store = await recoverable(stateFile, () => { const value = new StateStore(stateFile); value.load(); return value; }, initialState); if (!store) return;
+  const savedState = store.load();
+  if (!store.needsInitialSave && (savedState.tabs.length > 0 || savedState.active_tab_id !== null)) {
+    store.save({ ...savedState, tabs: [], active_tab_id: null });
+  }
   const profileFile = path.join(root, 'profiles_v1.json');
   const profileStore = await recoverable(profileFile, () => new ProfileStore(profileFile), () => ({ schema_version: 1, profiles: defaultProfiles() })); if (!profileStore) return;
   windowState = new WindowStateStore(path.join(root, 'window_state_v1.json'));
@@ -140,26 +150,27 @@ async function createWindow() {
   const owners = new Map(); const changed = () => { if (engine) ipc?.broadcast('state', engine.snapshot()); updateNotice?.resize(); downloadPanel?.resize(); };
   const completionTracker=createDownloadFeedbackTracker({onCue:()=>{ if (contentTop === 68) downloadPanel?.show(); }});completionTracker.update([]);
   downloads = new DownloadRegistry({ shell: electron.shell, directory: app.getPath('downloads'), getPreferences: () => preferences.snapshot(), changed: () => {const records=downloads.snapshot();ipc?.broadcast('downloads',records);completionTracker.update(records);} });
-  const policy = new SessionPolicy({ session, dialog, window, resolveOwner: wc => owners.get(wc), permissionStore, downloads, systemPreferences: electron.systemPreferences, getLanguage, contentsFromFrame: frame => electron.webContents.fromFrame(frame), selectDisplaySource: createDisplayPicker({ desktopCapturer: electron.desktopCapturer, Menu, window, getLanguage }) });
+  windowClosing = false; windowClosePending = false;
+  policy = new SessionPolicy({ session, dialog, window, resolveOwner: wc => owners.get(wc), permissionStore, downloads, systemPreferences: electron.systemPreferences, getLanguage, contentsFromFrame: frame => electron.webContents.fromFrame(frame), selectDisplaySource: createDisplayPicker({ desktopCapturer: electron.desktopCapturer, Menu, window, getLanguage }) });
   engine = new TabEngine({ store, profileStore, permissionStore, onChange: changed, createOwner: args => new ContentOwner({ ...args, electron, window, sessionPolicy: policy, register: (wc, owner) => {owners.set(wc, owner);wc.on('before-input-event',dismissDownloadPanel);wc.on('input-event',dismissOnContentInput);wc.on('context-menu',hideDownloadPanel);wc.on('focus',hideDownloadPanel);}, unregister: wc => {owners.delete(wc);wc.removeListener('before-input-event',dismissDownloadPanel);wc.removeListener('input-event',dismissOnContentInput);wc.removeListener('context-menu',hideDownloadPanel);wc.removeListener('focus',hideDownloadPanel);}, changed, getLanguage, serviceState, getZoom: id => { const z = preferences.snapshot().zoom_levels; const inst = engine?.state?.instances?.find(i => i.id === id); return z[id] || (inst && z[`default_${inst.service_id}`]) || 1; }, getChromeHeight: () => contentTop, getStartURL: id => id === 'slack' ? preferences.snapshot().slack_workspace_url : null }) });
   let boundsTimer = null;
   const scheduleBoundsSave = () => {
     if (boundsTimer) clearTimeout(boundsTimer);
-    boundsTimer = setTimeout(() => { boundsTimer = null; windowState?.recordWindow(window); }, 150);
+    boundsTimer = setTimeout(() => { boundsTimer = null; if (window && !window.isDestroyed()) windowState?.recordWindow(window); }, 150);
     boundsTimer.unref?.();
   };
   const resize = () => {
-    if (window.isDestroyed()) return;
+    if (!window || window.isDestroyed()) return;
     const { width } = window.getContentBounds(); shellView.setBounds({ x: 0, y: 0, width, height: chromeHeight });
-    engine.owners.get(engine.state.active_tab_id)?.resize();
+    engine?.owners.get(engine.state.active_tab_id)?.resize();
     updateNotice?.resize();
     downloadPanel?.resize();
     scheduleBoundsSave();
   };
   const savePreferences = work => {
     let value; try { value = work(); } catch (error) { if (['invalid_preferences', 'invalid_workspace_url'].includes(error.message)) throw error; throw new Error('config_write_failed'); }
-    for (const owner of engine.owners.values()) owner.applyZoom();
-    ipc.broadcast('preferences', value); buildMenu(); return { preferences: value };
+    for (const owner of engine?.owners.values() || []) owner.applyZoom();
+    ipc?.broadcast('preferences', value); buildMenu(); return { preferences: value };
   };
   let customServiceOpQueue = Promise.resolve();
   const withCustomServiceLock = fn => {
@@ -280,39 +291,97 @@ async function createWindow() {
   } });
   downloadPanel=new DownloadPanel({window,createView:localView,file:uiFile('downloads_panel'),ipc});
   window.on('blur',hideDownloadPanel);
-  updates = createUpdates({app,nativeUpdater:electron.autoUpdater,releaseQA,receiptFile:path.join(root,'update_receipt_v1.json'),changed:state => {ipc.broadcast('updates',state); updateNotice?.sync(state);},canRestart:() => engine.enqueue(async () => { for (const owner of engine.owners.values()) if (!await owner.confirmClose()) return false; return true; }),prepareQuit:() => {quitting = true;},undoPrepareQuit:() => {quitting = false;} });
+  if (!updates) {
+    updates = createUpdates({app,nativeUpdater:electron.autoUpdater,releaseQA,receiptFile:path.join(root,'update_receipt_v1.json'),changed:state => {ipc?.broadcast('updates',state); updateNotice?.sync(state);},canRestart:() => engine ? engine.enqueue(async () => { for (const owner of engine.owners.values()) if (!await owner.confirmClose()) return false; return true; }) : Promise.resolve(true),prepareQuit:() => {quitting = true;},undoPrepareQuit:() => {quitting = false;} });
+  }
   // Dev fixtures have no update notice WebContents and never contact Releases.
-  if (app.isPackaged) { const file = uiFile('update_notice'); updateNotice = new UpdateNotice({window,view:localView(file),file,ipc}); }
-  shellView.webContents.once('did-finish-load', changed);
+  if (app.isPackaged) { const file = uiFile('update_notice'); updateNotice = new UpdateNotice({window,view:localView(file),file,ipc}); updateNotice.sync(updates.snapshot()); }
+  shellView.webContents.once('did-finish-load', () => { changed(); ipc?.broadcast('updates', updates.snapshot()); });
   window.on('resize', resize); window.on('move', scheduleBoundsSave); resize();
   await shellView.webContents.loadFile(shellFile); engine.start(); resize();
   await recordReleaseQA(app,session,releaseQA);
-  if (app.isPackaged) void updates.check();
-  window.on('close', event => { windowState?.recordWindow(window); if (!quitting) { event.preventDefault(); window.hide(); } });
+  if (app.isPackaged && (!initialUpdateChecked || ['idle', 'error'].includes(updates.snapshot().state))) { initialUpdateChecked = true; void updates.check(); }
+  window.on('close', event => {
+    windowState?.recordWindow(window);
+    if (quitting || windowClosing) return;
+    if (preferences?.snapshot()?.background_on_window_close) {
+      event.preventDefault();
+      window.hide();
+      return;
+    }
+    event.preventDefault();
+    if (windowClosePending) return;
+    windowClosePending = true;
+    void (async () => {
+      if (engine) {
+        const allowed = await engine.enqueue(async () => {
+          for (const owner of engine.owners.values()) if (!await owner.confirmClose()) return false;
+          return true;
+        }).catch(() => false);
+        if (!allowed) return;
+      }
+      if (!window || window.isDestroyed()) return;
+      windowState?.recordWindow(window);
+      windowClosing = true;
+      if (process.platform !== 'darwin') quitting = true;
+      window.close();
+    })().finally(() => { windowClosePending = false; });
+  });
   window.on('closed', () => {
+    if (boundsTimer) { clearTimeout(boundsTimer); boundsTimer = null; }
     for (const utility of secondary.values()) if (!utility.isDestroyed()) utility.destroy();
-    downloadPanel?.dispose();updateNotice?.dispose(); updates?.dispose(); ipc(); engine.dispose(); downloads.dispose(); if (!shellView.webContents.isDestroyed()) shellView.webContents.close({ waitForBeforeUnload: false }); window = null;
+    downloadPanel?.dispose(); downloadPanel = null;
+    updateNotice?.dispose(); updateNotice = null;
+    ipc?.(); ipc = null;
+    engine?.dispose(); engine = null;
+    downloads?.dispose(); downloads = null;
+    policy?.dispose(); policy = null;
+    if (!shellView.webContents.isDestroyed()) shellView.webContents.close({ waitForBeforeUnload: false });
+    window = null;
+    windowClosing = false;
+    windowClosePending = false;
+    if (process.platform === 'darwin' && !quitting) buildMenu();
   });
   app.setAboutPanelOptions({ applicationName: 'VXChat', applicationVersion: app.getVersion(), credits: `${product.author}\n${product.repository}`, authors: [product.author], website: product.repository, iconPath: path.join(__dirname, '../../icon.png') });
   buildMenu();
 }
+async function showOrReopenWindow() {
+  if (window && !window.isDestroyed()) {
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+    return;
+  }
+  if (quitting) return;
+  if (!createWindowPromise) {
+    createWindowPromise = app.whenReady().then(() => createWindow()).catch(error => {
+      if (qaProfile) { console.error(error.stack); app.exit(1); return; }
+      dialog.showErrorBox('VXChat', t('startupFailed')); quitting = true; engine?.dispose(); downloads?.dispose(); app.quit();
+    }).finally(() => { createWindowPromise = null; });
+  }
+  await createWindowPromise;
+}
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => { if (window) { window.show(); window.focus(); } });
-  const ready = app.whenReady().then(createWindow); module.exports.ready = ready;
+  app.on('second-instance', () => { void showOrReopenWindow(); });
+  createWindowPromise = app.whenReady().then(() => createWindow());
+  const ready = createWindowPromise.finally(() => { createWindowPromise = null; });
+  module.exports.ready = ready;
   ready.catch(error => { if (qaProfile) { console.error(error.stack); app.exit(1); return; } dialog.showErrorBox('VXChat', t('startupFailed')); quitting = true; engine?.dispose(); downloads?.dispose(); app.quit(); });
-  app.on('activate', () => { if (window) window.show(); });
+  app.on('activate', () => { void showOrReopenWindow(); });
   app.on('before-quit', event => {
-    windowState?.recordWindow(window);
-    if (quitting || !engine) return;
+    if (window && !window.isDestroyed()) windowState?.recordWindow(window);
+    if (quitting) { updates?.dispose(); updates = null; return; }
+    if (!engine) { quitting = true; updates?.dispose(); updates = null; return; }
     event.preventDefault(); if (quitPending) return; quitPending = true;
     void engine.enqueue(async () => {
       for (const owner of engine.owners.values()) if (!await owner.confirmClose()) return;
-      windowState?.recordWindow(window);
+      if (window && !window.isDestroyed()) windowState?.recordWindow(window);
       quitting = true;
       for (const utility of secondary.values()) if (!utility.isDestroyed()) utility.destroy();
+      updates?.dispose(); updates = null;
       engine.dispose(); downloads.dispose(); app.quit();
     }).catch(() => {}).finally(() => { quitPending = false; });
   });
-  app.on('window-all-closed', () => app.quit());
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin' || quitting) app.quit(); });
 }

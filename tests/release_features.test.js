@@ -13,8 +13,12 @@ test('launcher preferences migrate schema2, validate fixed order and persist hid
   const before=fs.readFileSync(file,'utf8');
   for(const patch of [{service_order:['chatgpt']},{service_order:['chatgpt','zalo','slack','slack','gmail','gemini','meet','telegram','whatsapp','discord']},{hidden_services:['unknown']},{hidden_services:['slack','slack']}]){assert.throws(()=>loaded.update(patch));assert.equal(fs.readFileSync(file,'utf8'),before);assert.equal(validCommand({action:'preferences_update',patch}),false);}
   assert.equal(validCommand({action:'preferences_update',patch:{service_order:['chatgpt','slack','messenger','zalo','gemini','gmail','meet','telegram','whatsapp','discord'],hidden_services:[]}}),true);
+  assert.equal(validCommand({action:'preferences_update',patch:{background_on_window_close:true}}),true);
+  assert.equal(validCommand({action:'preferences_update',patch:{background_on_window_close:'true'}}),false);
+  loaded.update({background_on_window_close:true});
+  assert.equal(new PreferencesStore(file).snapshot().background_on_window_close,true);
   loaded.update({hidden_services:[...DEFAULTS.service_order]});assert.equal(loaded.snapshot().hidden_services.length,DEFAULTS.service_order.length);
-  assert.deepEqual(loaded.reset().service_order,DEFAULTS.service_order);assert.deepEqual(loaded.snapshot().hidden_services,[]);assert.equal(loaded.snapshot().language,'en');
+  assert.deepEqual(loaded.reset().service_order,DEFAULTS.service_order);assert.deepEqual(loaded.snapshot().hidden_services,[]);assert.equal(loaded.snapshot().language,'en');assert.equal(loaded.snapshot().background_on_window_close,false);
 });
 test('v1.0.1 4-service state and preferences migrate additively to include Google services', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'vxchat_google_mig_')); t.after(() => fs.rmSync(dir,{recursive:true,force:true}));

@@ -9,7 +9,7 @@ function createUpdates({ app, nativeUpdater, receiptFile, changed, canRestart, p
     // Preserve the real Electron HTTP executor. Supplying a custom AppAdapter
     // constructor argument deliberately disables it in electron-updater6.
     // Only the QA cache root is overridden, after opt-in/profile validation.
-    if (releaseQA) Object.defineProperty(autoUpdater.app,'baseCachePath',{get:() => require('node:path').join(releaseQA.profile,'update_cache')});
+    if (releaseQA) Object.defineProperty(autoUpdater.app,'baseCachePath',{configurable:true,get:() => require('node:path').join(releaseQA.profile,'update_cache')});
     autoUpdater.autoDownload = false; autoUpdater.autoInstallOnAppQuit = false;
     autoUpdater.allowPrerelease = false; autoUpdater.allowDowngrade = false;
     // The updater's raw errors may contain a signed download URL. UI receives

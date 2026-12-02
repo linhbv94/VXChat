@@ -230,6 +230,11 @@ ready.then(async () => {
   assert.equal((await settings.executeJavaScript('window.vxchat.command({action:"preferences_update",patch:{ask_download_location:false}})')).ok,true);
   const browserPrefs = await settings.executeJavaScript('window.vxchat.command({action:"preferences_get"})');
   assert.equal(browserPrefs.preferences.zoom_levels.default_chatgpt,1.25); assert.equal(browserPrefs.preferences.ask_download_location,false);
+  assert.equal(browserPrefs.preferences.background_on_window_close,false);
+  assert.equal(await settings.executeJavaScript('document.getElementById("background-on-window-close").checked'),false);
+  assert.equal((await settings.executeJavaScript('window.vxchat.command({action:"preferences_update",patch:{background_on_window_close:true}})')).ok,true);
+  assert.equal(await settings.executeJavaScript('document.getElementById("background-on-window-close").checked'),true);
+  assert.equal((await settings.executeJavaScript('window.vxchat.command({action:"preferences_update",patch:{background_on_window_close:false}})')).ok,true);
   assert.equal((await settings.executeJavaScript('window.vxchat.command({action:"preferences_update",patch:{download_directory:"/tmp/injected"}})')).ok,false);
   assert.equal((await settings.executeJavaScript('window.vxchat.command({action:"update_state"})')).update.state,'unsupported');
   await settings.executeJavaScript('window.vxchat.command({action:"preferences_update",patch:{language:"en"}})');
@@ -577,14 +582,82 @@ ready.then(async () => {
   phase = 'reset_setup';
   const resetLoaded = once(remote, 'did-finish-load'); await shell.executeJavaScript(`window.vxchat.command({ action: "setup_reset", tab_id: ${JSON.stringify(tabID)} })`); await resetLoaded;
   assert.equal(remote.getURL(), 'https://www.facebook.com/'); assert.notEqual(await remote.executeJavaScript('getComputedStyle(document.querySelector("#global")).display'), 'none');
+
+  phase = 'messenger_login_gate_redirect';
+  const originalOpenForGate = electron.shell.openExternal; const gateOpened = [];
+  electron.shell.openExternal = async url => { gateOpened.push(url); };
+  try {
+    partition.protocol.unhandle('https');
+    await partition.protocol.handle('https', request => {
+      const u = new URL(request.url);
+      if (u.pathname === '/messages/t') {
+        return new Response('', { status: 302, headers: { Location: 'https://www.facebook.com/index.php?next=https%3A%2F%2Fwww.facebook.com%2Fmessages%2Ft&deoia=1&no_universal_links=1' } });
+      }
+      return new Response('<!doctype html><title>Facebook Login</title><main id="login_gate">Log in</main>', { headers: { 'content-type': 'text/html' } });
+    });
+    const chatReadyForGate = once(remote, 'did-finish-load');
+    await remote.loadURL('https://www.facebook.com/messages/t/999');
+    await chatReadyForGate;
+    await shell.executeJavaScript(`window.vxchat.command({ action: "confirm_setup", tab_id: ${JSON.stringify(tabID)} })`);
+    const gateLoaded = once(remote, 'did-finish-load');
+    await shell.executeJavaScript(`window.vxchat.command({ action: "home", tab_id: ${JSON.stringify(tabID)} })`);
+    await gateLoaded;
+    assert.ok(remote.getURL().startsWith('https://www.facebook.com/index.php?'));
+    assert.deepEqual(gateOpened, [], 'Login gate redirect must stay inside VXChat instead of opening default browser');
+    const afterGateState = await shell.executeJavaScript('window.vxchat.command({ action: "state" })');
+    const gateTab = afterGateState.state.tabs.find(t => t.id === tabID);
+    assert.equal(gateTab.setup.confirmed, false, 'Login gate redirect must clear setup confirmation');
+    assert.notEqual(gateTab.status, 'error', 'Login gate redirect must never show load_failed error state');
+  } finally { electron.shell.openExternal = originalOpenForGate; }
+
   await shell.executeJavaScript(`window.vxchat.command({ action: "close", tab_id: ${JSON.stringify(tabID)} })`);
   partition.protocol.unhandle('https');
-  phase = 'teardown';
+
+  phase = 'window_close_reopen_starts_empty';
+  await aiSession.protocol.handle('https', () => new Response('<!doctype html><title>Synthetic AI Reopen</title><textarea></textarea>', { headers: { 'content-type': 'text/html' } }));
+  const zaloSession = session.fromPartition('persist:service-zalo');
+  await zaloSession.protocol.handle('https', () => new Response('<!doctype html><title>Synthetic Zalo Reopen</title>', { headers: { 'content-type': 'text/html' } }));
+  const reopenAIReady = nextPage(); await shell.executeJavaScript('document.querySelector("[data-launch-service=chatgpt]").click()'); await reopenAIReady;
+  const reopenZaloReady = nextPage(); await shell.executeJavaScript('document.querySelector("[data-launch-service=zalo]").click()'); await reopenZaloReady;
+  const beforeCloseState = (await shell.executeJavaScript('window.vxchat.command({ action: "state" })')).state;
+  assert.equal(beforeCloseState.tabs.length, 2);
+
   const shellDestroyed = once(shell, 'destroyed');
-  for (const window of BaseWindow.getAllWindows()) window.destroy();
+  primaryWindow.close();
   await shellDestroyed;
   assert.equal(shell.isDestroyed(), true);
-  console.log(JSON.stringify({ result: 'PASS', local_shell_ipc: true, titlebar_dom_geometry: geometry, min_width_geometry: compactGeometry, settings_native_close: true, messenger_setup_gate: true, messenger_synthetic_layout:layout, messenger_push_replace_state_preserves_document_and_draft:true, image_viewer_session_and_cleanup:true, call_window_native_parentless:true, external_browser_dispatch_stubbed: true, malicious_payload_rejected: true, backlog_disabled: true, valid_empty_state: true, shell_disposed: true, provider_pages_opened: 0, real_profiles_used: false, memory_samples:memorySamples }));
+
+  let reopenedShell = null;
+  if (process.platform === 'darwin') {
+    await new Promise(r => setImmediate(r));
+    const reopenedShellPromise = new Promise(resolve => {
+      const listener = (_e, contents) => {
+        if (contents.getURL().includes('shell/index.html') || contents.getType() === 'window' || contents.getURL() === '') {
+          contents.once('did-finish-load', () => {
+            if (contents.getURL().endsWith('/shell/index.html')) {
+              app.removeListener('web-contents-created', listener);
+              resolve(contents);
+            }
+          });
+        }
+      };
+      app.on('web-contents-created', listener);
+    });
+    app.emit('activate');
+    reopenedShell = await reopenedShellPromise;
+    await new Promise(r => setTimeout(r, 150));
+    const afterReopenState = (await reopenedShell.executeJavaScript('window.vxchat.command({ action: "state" })')).state;
+    assert.deepEqual(afterReopenState.tabs, [], 'Reopening after closing window must start with an empty tab bar instead of auto-launching previous apps');
+    assert.equal(afterReopenState.active_tab_id, null, 'Active tab must be null when starting with empty tab bar');
+    assert.equal(afterReopenState.instances.length, beforeCloseState.instances.length, 'Service instances and profiles must stay intact after clearing startup tabs');
+  }
+  aiSession.protocol.unhandle('https');
+  zaloSession.protocol.unhandle('https');
+
+  phase = 'teardown';
+  for (const window of BaseWindow.getAllWindows()) window.destroy();
+  if (reopenedShell && !reopenedShell.isDestroyed()) await once(reopenedShell, 'destroyed').catch(() => {});
+  console.log(JSON.stringify({ result: 'PASS', local_shell_ipc: true, titlebar_dom_geometry: geometry, min_width_geometry: compactGeometry, settings_native_close: true, messenger_setup_gate: true, messenger_login_gate_redirect: true, window_close_reopen_starts_empty: process.platform === 'darwin', messenger_synthetic_layout:layout, messenger_push_replace_state_preserves_document_and_draft:true, image_viewer_session_and_cleanup:true, call_window_native_parentless:true, external_browser_dispatch_stubbed: true, malicious_payload_rejected: true, backlog_disabled: true, valid_empty_state: true, shell_disposed: true, provider_pages_opened: 0, real_profiles_used: false, memory_samples:memorySamples }));
 }).catch(error => { failed = true; console.error(JSON.stringify({failed_phase:phase})); console.error(error.stack); }).finally(() => {
   clearTimeout(timeout);
   for (const window of BaseWindow.getAllWindows()) window.destroy();

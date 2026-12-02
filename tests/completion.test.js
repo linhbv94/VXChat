@@ -80,6 +80,25 @@ test('audio consent cannot grant camera; concurrent identical permission prompts
   assert.equal(check(wc, 'media', 'https://app.slack.com', { mediaType: 'audio' }), true);
   assert.equal(check(wc, 'media', 'https://app.slack.com', { mediaType: 'video' }), false);
 });
+test('SessionPolicy.dispose detaches will-download listeners and permission handlers cleanly', () => {
+  const removed = []; const handlers = [];
+  const instance = defaultInstances().find(i => i.service_id === 'slack');
+  const ses = {
+    getUserAgent: () => 'Chrome/156',
+    setUserAgent() {},
+    setPermissionCheckHandler(fn) { handlers.push(['check', fn]); },
+    setPermissionRequestHandler(fn) { handlers.push(['req', fn]); },
+    setDevicePermissionHandler(fn) { handlers.push(['dev', fn]); },
+    setDisplayMediaRequestHandler(fn) { handlers.push(['disp', fn]); },
+    on() {},
+    removeListener(evt, fn) { removed.push([evt, typeof fn]); }
+  };
+  const policy = new SessionPolicy({ session: { fromPartition: () => ses }, window: {}, resolveOwner: () => null, dialog: {} });
+  policy.get(instance);
+  policy.dispose();
+  assert.deepEqual(removed, [['will-download', 'function']]);
+  assert.deepEqual(handlers.slice(-4), [['check', null], ['req', null], ['dev', null], ['disp', null]]);
+});
 class Item extends EventEmitter {
   constructor(file, name = 'report.pdf') { super(); this.file = file; this.name = name; this.cancelled = false; }
   getFilename() { return this.name; } setSaveDialogOptions(value) { this.options = value; }
