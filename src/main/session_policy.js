@@ -38,7 +38,10 @@ class SessionPolicy {
   get(instance) {
     const partition = instance.partition || instance.id;
     if (this.configured.has(partition)) return this.configured.get(partition);
-    const ses = this.session.fromPartition(instance.partition); ses.setUserAgent(browserUserAgent(ses.getUserAgent()));
+    const ses = this.session.fromPartition(instance.partition);
+    // Renderer-created Messenger popups can retain Electron's native UA.
+    // Keep the same default on the primary view, including secondary accounts.
+    if (instance.service_id !== 'messenger') ses.setUserAgent(browserUserAgent(ses.getUserAgent()));
     const context = (wc, value, main) => this.context(partition, wc, value, main);
     ses.setPermissionCheckHandler((wc, permission, origin, details = {}) => {
       const ctx = context(wc, origin, details.isMainFrame !== false);

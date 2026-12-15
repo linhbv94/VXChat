@@ -24,10 +24,20 @@ class ContentOwner {
     this.register(this.view.webContents, this); this.guard(this.view.webContents);
     const wc = this.view.webContents;
     this.presentation = instance.service_id === 'messenger' ? new MessengerPresentation(wc, () => this.live()) : null;
-    if (instance.service_id === 'messenger' && messengerLog) this.traceMessenger = (event, url, meta) => {
+    if (instance.service_id === 'messenger' && messengerLog) this.traceMessenger = (event, url, meta, popupContents) => {
       if (!this.presentation || !messengerLog?.enabled) return;
       try {
-        messengerLog.record(event, url, { ...meta, confirmed:this.serviceState.entry(instance.id).setup_confirmed, css:!!this.presentation.key });
+        let ua_match = null;
+        let session_match = null;
+        if (popupContents && !wc.isDestroyed() && !popupContents.isDestroyed()) {
+          try {
+            session_match = wc.session === popupContents.session;
+            const primary = wc.getUserAgent();
+            const secondary = popupContents.getUserAgent();
+            if (primary && secondary) ua_match = primary === secondary;
+          } catch { /* Unknown if either view closed during comparison. */ }
+        }
+        messengerLog.record(event, url, { ...meta, ua_match, session_match, confirmed:this.serviceState.entry(instance.id).setup_confirmed, css:!!this.presentation.key });
       } catch { /* Diagnostics must not interrupt navigation. */ }
     };
     this.traceMessenger?.('open');
@@ -263,7 +273,7 @@ class ContentOwner {
         if (!this.live() || child.isDestroyed()) return;
         const url = childContents.getURL(); popup.origin = httpsURL(url)?.origin || null;
         if (!popup.authFlow && popup.purpose === 'auxiliary' && windowPurpose(this.instance.service_id, url, false) === 'call') popup.purpose = 'call';
-        this.traceMessenger?.(inPage ? 'spa' : 'loaded', url, { decision:this.decision(url, popup), popup:true });
+        this.traceMessenger?.(inPage ? 'spa' : 'loaded', url, { decision:this.decision(url, popup), popup:true }, childContents);
         if (this.decision(url, popup) !== 'allow') {
           if (this.decision(url,popup) === 'external') void this.openExternal(url);
           const history = childContents.navigationHistory; const index = history?.getAllEntries().findIndex(e => e.url === popup.lastInScope);
@@ -283,7 +293,10 @@ class ContentOwner {
       popup.cleanups.push(this.listen(childContents, 'did-fail-load', (_e, code, _d, _u, mainFrame) => { if (mainFrame && code !== -3 && this.live()) { popup.stage = 'error'; this.issue = 'popup_failed'; this.changed(); } }));
       popup.timer = setTimeout(() => { if (this.live() && (!childContents.getURL() || childContents.getURL() === 'about:blank')) { popup.stage = 'waiting'; this.changed(); } }, 12000);
       popup.timer.unref?.();
-      const closed = () => this.removePopup(popup);
+      const closed = () => {
+        this.traceMessenger?.('popup_closed', null, { popup:true, call:popup.purpose === 'call' });
+        this.removePopup(popup);
+      };
       child.once('closed', closed); popup.closedListener = closed;
       this.changed();
     }));

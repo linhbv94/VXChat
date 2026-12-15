@@ -33,3 +33,13 @@ test('Messenger log requires opt-in, keeps a bounded sanitized incident across r
   assert.equal(validCommand({action:'messenger_log',operation:'read'}), false);
   assert.equal(validCommand({action:'messenger_log',operation:'reveal',path:'/tmp'}), false);
 });
+
+test('popup diagnostics preserve mismatches, reject raw strings and leave old rows unknown', () => {
+  const { clean } = require('../src/main/messenger_log');
+  const row = {event:'loaded', time:1, popup:true};
+  assert.equal(clean(row).ua_match, null);
+  assert.equal(clean(row).session_match, null);
+  assert.equal(clean({...row,ua_match:false}).ua_match,false);
+  assert.equal(clean({...row,session_match:false}).session_match,false);
+  assert.doesNotMatch(JSON.stringify(clean({...row,ua_match:'secret',session_match:'secret',call:'secret'})), /secret/);
+});

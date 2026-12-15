@@ -550,7 +550,17 @@ ready.then(async () => {
   phase = 'call_window_ownership';
   const callReady = nextPage(); await remote.executeJavaScript('window.open("https://www.messenger.com/groupcall/fixture", "vxchat_call_fixture"); undefined'); const callContents = await callReady;
   const callWindow = electron.BrowserWindow.fromWebContents(callContents);
+  assert.equal(callContents.session, remote.session);
+  assert.equal(callContents.getUserAgent(), remote.getUserAgent());
+  assert.equal(remote.getUserAgent(), electron.app.userAgentFallback);
+  assert.equal(await callContents.executeJavaScript('navigator.userAgent'), await remote.executeJavaScript('navigator.userAgent'));
+  const callClosed = once(callWindow, 'closed');
   assert.equal(callWindow.getParentWindow(),null); assert.equal(callWindow.isAlwaysOnTop(),false); assert.equal(callWindow.isModal(),false); callWindow.close();
+  await callClosed;
+  const callLog = JSON.parse(fs.readFileSync(path.join(temporary, 'messenger_log.json'), 'utf8')).rows;
+  assert.ok(callLog.some(r => r.route === 'call' && r.event === 'loaded' && r.popup && r.ua_match === true && r.session_match === true));
+  assert.ok(callLog.some(r => r.event === 'popup_closed' && r.call === true));
+  assert.ok(!JSON.stringify(callLog).includes('Mozilla/'));
   phase = 'browser_link';
   const opened = []; const originalOpen = electron.shell.openExternal; electron.shell.openExternal = async url => { opened.push(url); };
   try {

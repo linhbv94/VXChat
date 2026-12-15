@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const { readJSON, writeJSON } = require('../core/atomic_json');
 const { messengerRoute } = require('../core/service_scope');
 
-const events = ['start','open','request','redirect','popup','loaded','spa','confirmed','layout','failed','crash','closed','marked'];
+const events = ['start','open','request','redirect','popup','popup_closed','loaded','spa','confirmed','layout','failed','crash','closed','marked'];
 const decisions = ['allow','block','deny','owned','external','failed','loop'];
 const routes = ['auth','checkpoint','chat','call','outside','other'];
 function classify(url) {
@@ -18,6 +18,9 @@ function clean(row) {
     time:row.time, event:row.event, route:routes.includes(row.route) ? row.route : 'other',
     decision:decisions.includes(row.decision) ? row.decision : null,
     popup:row.popup === true, confirmed:row.confirmed === true, css:row.css === true,
+    ua_match:row.popup === true && typeof row.ua_match === 'boolean' ? row.ua_match : null,
+    session_match:row.popup === true && typeof row.session_match === 'boolean' ? row.session_match : null,
+    call:row.event === 'popup_closed' && typeof row.call === 'boolean' ? row.call : null,
     code:Number.isInteger(row.code) && row.code < 0 && row.code >= -999 ? row.code : null
   };
 }

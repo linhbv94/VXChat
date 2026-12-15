@@ -57,3 +57,16 @@ test('permission consent cannot survive an origin change while the native prompt
   url = 'https://evil.test/'; finish({ response: 1 });
   assert.equal(await result, false);
 });
+
+test('only Messenger keeps native UA on every persistent partition', () => {
+  for (const instance of [...defaultInstances(), {service_id:'messenger',partition:'persist:service-messenger-second'}, {service_id:'custom_fixture',partition:'persist:service-custom_fixture'}]) {
+    const writes = [];
+    const ses = { getUserAgent: () => 'Chrome/156 Electron/45 VXChat/1.3.3', setUserAgent: ua => writes.push(ua),
+      setPermissionCheckHandler(){}, setPermissionRequestHandler(){}, setDevicePermissionHandler(){}, setDisplayMediaRequestHandler(){}, on(){} };
+    const policy = new SessionPolicy({session:{fromPartition(id){assert.equal(id,instance.partition);return ses;}}});
+    assert.equal(policy.get(instance),ses);
+    assert.equal(policy.get(instance),ses);
+    assert.deepEqual(writes,instance.service_id === 'messenger' ? [] : ['Chrome/156']);
+    policy.dispose();
+  }
+});
