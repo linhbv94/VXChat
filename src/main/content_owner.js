@@ -12,8 +12,8 @@ function securePreferences(session) {
   return { session, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, backgroundThrottling: false, webviewTag: false };
 }
 class ContentOwner {
-  constructor({ tab, instance, generation, isLive, electron, window, sessionPolicy, register, unregister, changed = () => {}, getLanguage = () => 'vi', getStartURL = null, getZoom = () => 1, getChromeHeight = () => 68, serviceState = new ServiceState() }) {
-    Object.assign(this, { tab, instance, generation, isLive, electron, window, register, unregister, changed, getLanguage, getStartURL, getZoom, getChromeHeight, serviceState });
+  constructor({ messengerLog, tab, instance, generation, isLive, electron, window, sessionPolicy, register, unregister, changed = () => {}, getLanguage = () => 'vi', getStartURL = null, getMessengerCompact = () => false, getZoom = () => 1, getChromeHeight = () => 68, serviceState = new ServiceState() }) {
+    Object.assign(this, { tab, instance, generation, isLive, electron, window, register, unregister, changed, getLanguage, getStartURL, getMessengerCompact, getZoom, getChromeHeight, serviceState });
     this.disposed = false; this.attached = false; this.popups = new Set(); this.popupContents = new Map(); this.popupRecords = new Map(); this.downloads = new Set();
     this.status = 'idle'; this.errorCode = null; this.issue = null; this.mediaGranted = false; this.cleanups = []; this.requestID = 0; this.abortedExternalRedirectRequest = null; this.currentNavigationURL = null; this.abortedExternalRedirects = new Map(); this.handoffPending = false;
     this.workflow = new Workflow(instance.service_id); this.abort = new AbortController(); this.redirects = [];
@@ -24,12 +24,20 @@ class ContentOwner {
     this.register(this.view.webContents, this); this.guard(this.view.webContents);
     const wc = this.view.webContents;
     this.presentation = instance.service_id === 'messenger' ? new MessengerPresentation(wc, () => this.live()) : null;
+    if (instance.service_id === 'messenger' && messengerLog) this.traceMessenger = (event, url, meta) => {
+      if (!this.presentation || !messengerLog?.enabled) return;
+      try {
+        messengerLog.record(event, url, { ...meta, confirmed:this.serviceState.entry(instance.id).setup_confirmed, css:!!this.presentation.key });
+      } catch { /* Diagnostics must not interrupt navigation. */ }
+    };
+    this.traceMessenger?.('open');
     this.listen(wc, 'did-start-loading', () => { this.errorCode = null; this.update('loading'); });
     this.listen(wc, 'did-stop-loading', () => { if (this.status !== 'error') this.update('ready'); });
     this.listen(wc, 'did-start-navigation', (_e, url, inPlace, mainFrame) => { if (mainFrame && !inPlace) { this.currentNavigationURL = url || this.currentNavigationURL; this.presentation?.navigated(); } });
     this.listen(wc, 'did-finish-load', () => { const loadedURL = wc.getURL(); this.abortedExternalRedirects.delete(loadedURL); this.committed(loadedURL); this.redirects = []; });
     this.listen(wc, 'did-navigate-in-page', (_event, url, mainFrame) => { if (mainFrame) this.committed(url, true); });
     this.listen(wc, 'did-fail-load', (_event, code, _description, failedURL, mainFrame) => {
+      if (mainFrame) this.traceMessenger?.('failed', failedURL, { code });
       if (!mainFrame || code === -3) return;
       if (code === -2) {
         if (this.abortedExternalRedirectRequest === this.requestID) return;
@@ -41,7 +49,7 @@ class ContentOwner {
       }
       this.update('error', code);
     });
-    this.listen(wc, 'render-process-gone', () => this.update('error', 'render_process_gone'));
+    this.listen(wc, 'render-process-gone', () => { this.traceMessenger?.('crash'); this.update('error', 'render_process_gone'); });
   }
   t(key) { return text(this.getLanguage(), key); }
   live() { return !this.disposed && this.isLive(this); }
@@ -52,7 +60,7 @@ class ContentOwner {
   snapshot() {
     const url = this.view.webContents.getURL(); const confirmed = this.serviceState.entry(this.instance.id).setup_confirmed;
     const stage = routeStage(this.instance.service_id, url);
-    return { location: httpsURL(url)?.hostname || null, setup: { confirmed, can_confirm: this.instance.service_id === 'messenger' && ['setup', 'client'].includes(stage) && this.status !== 'loading', compact: compactAllowed(url, confirmed) }, workflow: this.workflow.snapshot(), issue: this.issue, error_code: this.errorCode, popups: [...this.popupRecords.values()].map(({ id, stage, origin }) => ({ id, stage, origin })) };
+    return { location: httpsURL(url)?.hostname || null, setup: { confirmed, can_confirm: this.instance.service_id === 'messenger' && ['setup', 'client'].includes(stage) && this.status !== 'loading', compact: this.getMessengerCompact() && compactAllowed(url, confirmed) }, workflow: this.workflow.snapshot(), issue: this.issue, error_code: this.errorCode, popups: [...this.popupRecords.values()].map(({ id, stage, origin }) => ({ id, stage, origin })) };
   }
   startURL() { return this.serviceState.startURL(this.instance, this.getStartURL?.(this.instance.service_id)); }
   decision(url, record = null, redirected = false) {
@@ -64,8 +72,10 @@ class ContentOwner {
       void this.navigateTo('https://discord.com/channels/@me');
       return;
     }
-    if (this.decision(url) !== 'allow') {
-      if (this.decision(url) === 'external') void this.openExternal(url);
+    const decision = this.decision(url);
+    this.traceMessenger?.(inPage ? 'spa' : 'loaded', url, { decision });
+    if (decision !== 'allow') {
+      if (decision === 'external') void this.openExternal(url);
       // Safety net for an early/uncancellable SPA transition: traverse to the
       // previous SAME document entry, without loading or copying draft text.
       const history = this.view.webContents.navigationHistory;
@@ -87,9 +97,17 @@ class ContentOwner {
   }
   updatePresentation() {
     if (!this.presentation) return;
-    const enabled = compactAllowed(this.view.webContents.getURL(), this.serviceState.entry(this.instance.id).setup_confirmed);
-    void this.presentation.sync(enabled).catch(() => { if (this.live()) { this.issue = 'presentation_failed'; this.changed(); } });
-    this.syncScope(enabled);
+    const confirmed = this.serviceState.entry(this.instance.id).setup_confirmed;
+    const inChat = confirmed && messengerRoute(this.view.webContents.getURL()) === 'chat';
+    this.syncScope(inChat);
+    this.refreshMessengerLayout();
+  }
+  refreshMessengerLayout() {
+    if (!this.presentation || !this.live()) return;
+    const enabled = this.getMessengerCompact() && compactAllowed(this.view.webContents.getURL(), this.serviceState.entry(this.instance.id).setup_confirmed);
+    void this.presentation.sync(enabled).then(() => {
+      if (this.live() && enabled) this.traceMessenger?.('layout', this.view.webContents.getURL());
+    }).catch(() => { if (this.live()) { this.traceMessenger?.('layout', null, { decision:'failed' }); this.issue = 'presentation_failed'; this.changed(); } });
   }
   applyZoom() { if (this.live() && !this.view.webContents.isDestroyed()) this.view.webContents.setZoomFactor?.(this.getZoom(this.instance.id)); }
   syncScope(enabled, wc = this.view.webContents, purpose = 'primary') {
@@ -101,7 +119,7 @@ class ContentOwner {
   }
   async confirmSetup() {
     if (!this.live() || !this.snapshot().setup.can_confirm) throw new Error('invalid_setup');
-    try { this.serviceState.confirm(this.instance); } catch { throw new Error('config_write_failed'); }
+    try { this.serviceState.confirm(this.instance); this.traceMessenger?.('confirmed'); } catch { throw new Error('config_write_failed'); }
     this.updatePresentation(); this.changed();
     if (routeStage('messenger', this.view.webContents.getURL()) !== 'client') await this.navigateTo(service('messenger').url);
     if (this.live() && routeStage('messenger', this.view.webContents.getURL()) === 'client') for (const popup of this.popupRecords.values()) if (popup.authSeen && routeStage('messenger', popup.contents.getURL()) === 'client' && !popup.child.isDestroyed()) popup.child.close();
@@ -115,6 +133,7 @@ class ContentOwner {
   async navigateTo(url) {
     if (!this.live()) return;
     const decision = this.decision(url);
+    this.traceMessenger?.('request', url, { decision });
     if (decision !== 'allow') { if (decision === 'external') await this.openExternal(url); else { this.issue = 'navigation_blocked'; this.changed(); } return; }
     const request = ++this.requestID; this.issue = null; this.redirects = []; this.abortedExternalRedirectRequest = null; this.currentNavigationURL = url; this.abortedExternalRedirects.delete(url);
     try { await this.view.webContents.loadURL(url); }
@@ -168,6 +187,7 @@ class ContentOwner {
       if (record && routeStage(this.instance.service_id, url) === 'auth') { record.authFlow = true; record.authSeen = true; }
       if (record && !record.authFlow && record.stage === 'waiting' && windowPurpose(this.instance.service_id, url, false) === 'call') record.purpose = 'call';
       const decision = this.decision(url, record, redirected);
+      this.traceMessenger?.(redirected ? 'redirect' : 'request', url, { decision, popup:!!record });
       if (decision === 'allow') {
         const host = httpsURL(url)?.hostname;
         const isMetaRedirectAuth = redirected && host && META_AUTH_HOSTS.includes(host);
@@ -182,7 +202,7 @@ class ContentOwner {
         if (redirected) {
           const now = Date.now(); const owner = record || this;
           owner.redirects = (owner.redirects || []).filter(t => now - t < 15000); owner.redirects.push(now);
-          if (owner.redirects.length > 30) { event.preventDefault(); this.issue = 'redirect_loop'; if (record) record.stage = 'error'; this.changed(); }
+          if (owner.redirects.length > 30) { this.traceMessenger?.('redirect', url, {decision:'loop'}); event.preventDefault(); this.issue = 'redirect_loop'; if (record) record.stage = 'error'; this.changed(); }
         }
         return;
       }
@@ -222,6 +242,7 @@ class ContentOwner {
       const purpose = windowPurpose(this.instance.service_id, url, authFlow);
       const scoped = navigationKind(this.instance.service_id, url) === 'auth' ? 'allow' : serviceScopeDecision(this.instance.service_id, url, { confirmed: this.serviceState.entry(this.instance.id).setup_confirmed, purpose, authFlow });
       const decision = scoped === 'external' ? 'external' : scoped === 'block' ? 'deny' : popupDisposition(this.instance.service_id, url, { auxiliary, currentURL: wc.getURL(), phase: this.workflow.phase });
+      this.traceMessenger?.('popup', url, { decision, popup:true });
       if (!this.live() || decision !== 'owned') {
         if (this.live() && decision === 'external') void this.openExternal(url);
         else if (this.live()) { this.issue = 'popup_blocked'; this.changed(); }
@@ -242,6 +263,7 @@ class ContentOwner {
         if (!this.live() || child.isDestroyed()) return;
         const url = childContents.getURL(); popup.origin = httpsURL(url)?.origin || null;
         if (!popup.authFlow && popup.purpose === 'auxiliary' && windowPurpose(this.instance.service_id, url, false) === 'call') popup.purpose = 'call';
+        this.traceMessenger?.(inPage ? 'spa' : 'loaded', url, { decision:this.decision(url, popup), popup:true });
         if (this.decision(url, popup) !== 'allow') {
           if (this.decision(url,popup) === 'external') void this.openExternal(url);
           const history = childContents.navigationHistory; const index = history?.getAllEntries().findIndex(e => e.url === popup.lastInScope);
@@ -302,6 +324,7 @@ class ContentOwner {
   }
   dispose() {
     if (this.disposed) return;
+    this.traceMessenger?.('closed');
     this.presentation?.dispose(); this.disposed = true; ++this.requestID; this.abort.abort();
     if (this.attached && !this.window.isDestroyed()) this.window.contentView.removeChildView(this.view);
     this.attached = false;

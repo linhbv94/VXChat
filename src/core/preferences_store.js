@@ -17,6 +17,7 @@ const DEFAULTS = Object.freeze({
   download_directory: null,
   ask_download_location: true,
   background_on_window_close: false,
+  messenger_compact: false,
   service_order: Object.freeze(Object.keys(SERVICES)),
   hidden_services: Object.freeze([]),
   custom_services: Object.freeze([])
@@ -51,8 +52,8 @@ function migratePreferences(value) {
     return { ...DEFAULTS, ...value, schema_version: 4, zoom_levels: {}, custom_services: [] };
   }
   if (value?.schema_version === 2) {
-    const expected = Object.keys(DEFAULTS).filter(k => !['service_order', 'hidden_services', 'custom_services', 'background_on_window_close'].includes(k)).sort().join();
-    const actual = Object.keys(value).filter(k => !['custom_services', 'background_on_window_close'].includes(k)).sort().join();
+    const expected = Object.keys(DEFAULTS).filter(k => !['service_order', 'hidden_services', 'custom_services', 'background_on_window_close', 'messenger_compact'].includes(k)).sort().join();
+    const actual = Object.keys(value).filter(k => !['custom_services', 'background_on_window_close', 'messenger_compact'].includes(k)).sort().join();
     if (actual !== expected) throw new Error('invalid_preferences');
     const { custom_services, ...rest } = value;
     const backgroundOnClose = typeof value.background_on_window_close === 'boolean' ? value.background_on_window_close : DEFAULTS.background_on_window_close;
@@ -144,6 +145,7 @@ function migratePreferences(value) {
       zoom_levels: zoom,
       download_directory: downloadDir,
       ask_download_location: askDownload,
+      messenger_compact: value.messenger_compact === true,
       background_on_window_close: backgroundOnClose,
       service_order: order,
       hidden_services: uniqueHidden,
@@ -168,7 +170,7 @@ function validatePreferences(value) {
   const expectedOrderCount = services.length + customIds.size;
   if (!Array.isArray(value.service_order) || value.service_order.length !== expectedOrderCount || new Set(value.service_order).size !== expectedOrderCount || value.service_order.some(id => !services.includes(id) && !customIds.has(id))) throw new Error('invalid_preferences');
   if (!Array.isArray(value.hidden_services) || new Set(value.hidden_services).size !== value.hidden_services.length || value.hidden_services.some(id => !value.service_order.includes(id))) throw new Error('invalid_preferences');
-  if (typeof value.ask_download_location !== 'boolean' || typeof value.background_on_window_close !== 'boolean' || (value.download_directory !== null && (typeof value.download_directory !== 'string' || value.download_directory.length > 4096 || !path.isAbsolute(value.download_directory)))) throw new Error('invalid_preferences');
+  if (typeof value.messenger_compact !== 'boolean' || typeof value.ask_download_location !== 'boolean' || typeof value.background_on_window_close !== 'boolean' || (value.download_directory !== null && (typeof value.download_directory !== 'string' || value.download_directory.length > 4096 || !path.isAbsolute(value.download_directory)))) throw new Error('invalid_preferences');
 
   const ids = new Set(defaultInstances().map(i => i.id));
   const validZoomInstance = id => ids.has(id) || customIds.has(id) || /^default_custom_[a-f0-9]{32}$/.test(id) || /^instance_(?:messenger|zalo|slack|chatgpt|gmail|gemini|meet|telegram|whatsapp|discord|custom_[a-f0-9]{32})_profile_[a-zA-Z0-9_-]{1,64}$/.test(id);
@@ -204,7 +206,7 @@ class PreferencesStore {
   }
 
   update(patch) {
-    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(k => !['theme', 'language', 'slack_workspace_url', 'zoom_levels', 'download_directory', 'ask_download_location', 'background_on_window_close', 'service_order', 'hidden_services', 'custom_services'].includes(k))) throw new Error('invalid_preferences');
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch) || Object.keys(patch).some(k => !['theme', 'language', 'slack_workspace_url', 'zoom_levels', 'download_directory', 'ask_download_location', 'background_on_window_close', 'messenger_compact', 'service_order', 'hidden_services', 'custom_services'].includes(k))) throw new Error('invalid_preferences');
     const next = { ...this.value, ...patch };
     if (Object.hasOwn(patch, 'slack_workspace_url')) next.slack_workspace_url = normalizeSlackWorkspace(patch.slack_workspace_url);
     validatePreferences(next);

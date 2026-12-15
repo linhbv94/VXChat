@@ -1,5 +1,5 @@
 'use strict';
-function installMessengerLayout(enabled) {
+function installMessengerLayout(enabled, authPattern) {
   const key = '__vxchatMessengerLayout';
   globalThis[key]?.(); delete globalThis[key];
   // Remove the obsolete fixed-frame markers; React retains layout ownership.
@@ -11,10 +11,11 @@ function installMessengerLayout(enabled) {
     document.documentElement.removeAttribute('data-vx-messenger-media');
   };
   if (!enabled) { clear(); return; }
+  const authPath = new RegExp(authPattern, "i");
   const syncRoute = (url = location.href) => {
     let pathname = location.pathname;
     try { pathname = new URL(url, location.href).pathname; } catch {}
-    if (!/^\/(?:messages|messenger_media)(?:\/|$)/.test(pathname)) { clear(); return; }
+    if (authPath.test(pathname) || !/^\/(?:messages|messenger_media)(?:\/|$)/.test(pathname)) { clear(); return; }
     document.documentElement.setAttribute('data-vx-messenger-clean', '');
     if (/^\/messenger_media(?:\/|$)/.test(pathname)) document.documentElement.setAttribute('data-vx-messenger-media', '');
     else document.documentElement.removeAttribute('data-vx-messenger-media');

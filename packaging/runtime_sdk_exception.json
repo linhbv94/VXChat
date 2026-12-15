@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "app": "VXChat",
-  "app_version": "1.3.2",
+  "version_scope": "all_vxchat_releases",
   "electron_version": "45.2.3",
   "runtime_sdk": "26.5",
   "workspace_sdk": "27.0",
   "approved_by": "user",
-  "approved_at": "2026-11-06",
-  "approval": "Cho phép SDK26.5 cho VXChat (Electron 45.2.3 prebuilt runtime)",
-  "scope": "VXChat 1.3.2 and isolated non-published updater QA using this exact runtime; no suite-wide change"
+  "approved_at": "2026-12-15",
+  "approval": "Standing VXChat exception for official Electron prebuilt runtime SDK; verify actual SDK and related QA when upgrading Electron; workspace toolchain remains SDK27.0",
+  "scope": "All VXChat releases and isolated updater QA; current verified Electron/runtime SDK pins still enforced; no suite-wide change"
 }

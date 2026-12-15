@@ -173,3 +173,20 @@ test('Telegram, WhatsApp, and Discord services: configuration, routing, and Disc
   assert.equal(navigationDecision('telegram', 'https://web.telegram.org/k/'), 'allow');
   assert.equal(navigationDecision('whatsapp', 'https://web.whatsapp.com/'), 'allow');
 });
+
+test('Messenger layout is opt-in for existing profiles and resets without losing unrelated preferences', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vxchat_compact_'));
+  t.after(() => fs.rmSync(dir, { recursive:true, force:true }));
+  const file = path.join(dir, 'preferences.json');
+  const { messenger_compact, ...legacy } = DEFAULTS;
+  fs.writeFileSync(file, JSON.stringify({ ...legacy, language:'en' }));
+  const store = new PreferencesStore(file);
+  assert.equal(store.snapshot().messenger_compact, false);
+  assert.equal(validCommand({ action:'preferences_update', patch:{ messenger_compact:'true' } }), false);
+  assert.throws(() => store.update({ messenger_compact:1 }));
+  store.update({ messenger_compact:true });
+  const reopened = new PreferencesStore(file);
+  assert.equal(reopened.snapshot().messenger_compact, true);
+  assert.equal(reopened.reset().messenger_compact, false);
+  assert.equal(reopened.snapshot().language, 'en');
+});

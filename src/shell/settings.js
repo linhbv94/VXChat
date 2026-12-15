@@ -121,10 +121,50 @@ function renderBrowserPreferences() {
   const folder = document.createElement('p'); folder.id = 'download-directory'; folder.textContent = `${en ? 'Download folder' : 'Thư mục tải xuống'}: ${browserPreferences.download_directory || (en ? 'System Downloads' : 'Downloads của hệ thống')}`; root.append(folder);
   const choose = document.createElement('button'); choose.type = 'button'; choose.id = 'download-directory-choose'; choose.textContent = en ? 'Choose folder…' : 'Chọn thư mục…'; choose.onclick = () => command({ action:'download_directory_choose' }); root.append(choose);
   const ask = document.createElement('label'); ask.className = 'browser-preference-row'; const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.id = 'ask-download-location'; checkbox.checked = browserPreferences.ask_download_location !== false; checkbox.onchange = () => command({ action:'preferences_update',patch:{ ask_download_location:checkbox.checked } }); ask.append(checkbox,document.createTextNode(en ? 'Ask where to save each file' : 'Hỏi nơi lưu mỗi tệp')); root.append(ask);
+  const compactRow = document.createElement('label');
+  compactRow.className = 'browser-preference-row';
+  const compact = document.createElement('input');
+  compact.type = 'checkbox';
+  compact.id = 'messenger-compact';
+  compact.checked = browserPreferences.messenger_compact === true;
+  compact.onchange = () => command({ action:'preferences_update', patch:{ messenger_compact:compact.checked } });
+  compactRow.append(compact, document.createTextNode(en ? 'Hide the Facebook navigation bar in Messenger' : 'Ẩn thanh Facebook trong Messenger'));
+  root.append(compactRow);
   const bgRow = document.createElement('label'); bgRow.className = 'browser-preference-row'; const bgCheck = document.createElement('input'); bgCheck.type = 'checkbox'; bgCheck.id = 'background-on-window-close'; bgCheck.checked = Boolean(browserPreferences.background_on_window_close); bgCheck.onchange = () => command({ action:'preferences_update',patch:{ background_on_window_close:bgCheck.checked } }); bgRow.append(bgCheck,document.createTextNode(en ? 'Keep running in background when closing window' : 'Tiếp tục chạy nền khi đóng cửa sổ')); root.append(bgRow);
   const bgNote = document.createElement('p'); bgNote.textContent = en ? 'When off (default), closing the window stops active services and reopens with an empty tab bar instead of auto-launching previous apps. When on, closing only hides the window to keep tabs and notifications active.' : 'Khi tắt (mặc định), đóng cửa sổ sẽ dừng các dịch vụ đang chạy và mở lại với thanh tab trống, không tự mở lại các ứng dụng trước đó. Khi bật, đóng cửa sổ chỉ ẩn app để giữ các tab và tiếp tục nhận thông báo.'; root.append(bgNote);
 }
+async function renderMessengerLog(operation = 'status') {
+  const root = document.getElementById('messenger-log');
+  const en = currentLang === 'en';
+  const result = await window.vxchat.command({ action:'messenger_log', operation }).catch(() => null);
+  if (en !== (currentLang === 'en')) return;
+  const log = result?.log;
+  const title = document.createElement('h3');
+  title.className = 'vx_settings_heading';
+  title.textContent = en ? 'Messenger diagnostics' : 'Nhật ký chẩn đoán Messenger';
+  const note = document.createElement('p');
+  note.textContent = en ? 'Local only. Keeps the last 180 events and one incident snapshot until cleared. No URLs, cookies or messages.' : 'Chỉ lưu trên máy. Giữ 180 sự kiện gần nhất và một bản ghi sự cố đến khi xóa. Không lưu URL, cookie hay tin nhắn.';
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  status.textContent = !log || log.failed ? (en ? 'Log unavailable' : 'Lỗi đọc hoặc ghi nhật ký') :
+    (log.enabled ? (en ? 'Recording' : 'Đang ghi') : (en ? 'Off' : 'Đã tắt')) + ' · ' + log.count +
+    (operation === 'mark' ? (en ? ' · Incident marked' : ' · Đã đánh dấu sự cố') : '');
+  root.replaceChildren(title, note, status);
+  const add = (op, vi, english) => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.id = 'log-' + op; button.textContent = en ? english : vi;
+    button.onclick = () => renderMessengerLog(op);
+    root.append(button);
+  };
+  if (log?.enabled) {
+    add('stop','Dừng ghi','Stop recording');
+    add('mark','Đánh dấu checkpoint','Mark checkpoint');
+  } else add('start','Bật ghi nhật ký','Start recording');
+  if (log?.count) add('reveal','Hiện trong thư mục','Show in folder');
+  if (log?.count || log?.failed || !log) add('clear','Dừng và xóa nhật ký','Stop and clear log');
+}
 function businessLabels() {
+  void renderMessengerLog();
   renderBrowserPreferences();
   const en = currentLang === 'en';
   const labels = {

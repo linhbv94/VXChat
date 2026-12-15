@@ -216,6 +216,9 @@ ready.then(async () => {
   const settingsReady = nextPage(); await shell.executeJavaScript('window.vxchat.command({ action: "settings" })');
   const settings = await settingsReady;
   assert.equal((await settings.executeJavaScript('window.vxchat.command({ action: "preferences_get" })')).ok, true);
+  assert.equal((await shell.executeJavaScript('window.vxchat.command({ action:"messenger_log", operation:"start" })')).ok, false);
+  assert.equal((await settings.executeJavaScript('window.vxchat.command({ action:"messenger_log", operation:"status" })')).log.enabled, false);
+  assert.equal((await settings.executeJavaScript('window.vxchat.command({ action:"messenger_log", operation:"start" })')).log.enabled, true);
   const settingsUI = await settings.executeJavaScript(`(() => ({
     hasShortcutsTab: Boolean(document.querySelector('[data-tab="shortcuts"]')),
     hasAccountsCard: Boolean(document.querySelector('#accounts-title')),
@@ -230,6 +233,8 @@ ready.then(async () => {
   assert.equal((await settings.executeJavaScript('window.vxchat.command({action:"preferences_update",patch:{ask_download_location:false}})')).ok,true);
   const browserPrefs = await settings.executeJavaScript('window.vxchat.command({action:"preferences_get"})');
   assert.equal(browserPrefs.preferences.zoom_levels.default_chatgpt,1.25); assert.equal(browserPrefs.preferences.ask_download_location,false);
+  assert.equal(browserPrefs.preferences.messenger_compact, false);
+  assert.equal(await settings.executeJavaScript('document.getElementById("messenger-compact").checked'), false);
   assert.equal(browserPrefs.preferences.background_on_window_close,false);
   assert.equal(await settings.executeJavaScript('document.getElementById("background-on-window-close").checked'),false);
   assert.equal((await settings.executeJavaScript('window.vxchat.command({action:"preferences_update",patch:{background_on_window_close:true}})')).ok,true);
@@ -417,10 +422,23 @@ ready.then(async () => {
   const confirmationLoaded = once(remote, 'did-finish-load');
   const confirmed = await shell.executeJavaScript(`window.vxchat.command({ action: "confirm_setup", tab_id: ${JSON.stringify(tabID)} })`); assert.equal(confirmed.ok, true, JSON.stringify(confirmed)); await confirmationLoaded;
   assert.equal(remote.getURL(), 'https://www.facebook.com/messages/t');
+  const toggleCompact = enabled => shell.executeJavaScript(`window.vxchat.command({action:"preferences_update",patch:{messenger_compact:${enabled}}})`);
+  const unmodified = () => remote.executeJavaScript('!document.documentElement.hasAttribute("data-vx-messenger-clean") && getComputedStyle(document.querySelector("#global")).display !== "none"');
+  assert.equal(await unmodified(), true);
+  assert.equal((await toggleCompact(true)).ok, true);
   // insertCSS resolves asynchronously after page commit; poll only the synthetic DOM.
   let hidden = false;
   for (let n = 0; n < 30 && !hidden; n++) { hidden = await remote.executeJavaScript('getComputedStyle(document.querySelector("#global")).display === "none"'); if (!hidden) await new Promise(resolve => setTimeout(resolve, 20)); }
   assert.equal(hidden, true);
+  assert.equal(await remote.executeJavaScript(`(() => {
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role','dialog');
+    dialog.innerHTML = '<header role="banner">Verification</header>';
+    document.body.append(dialog);
+    const visible = getComputedStyle(dialog.firstChild).display !== 'none';
+    dialog.remove();
+    return visible;
+  })()`), true);
   phase = 'messenger_layout_geometry';
   let layout;
   for (let n = 0; n < 30; n++) {
@@ -574,6 +592,11 @@ ready.then(async () => {
     })`);
     assert.deepEqual(chatStateAfterMedia, { clean: true, media: false, bannerDisplay: 'none', headerHeight: '0px' });
     opened.length = 0;
+    assert.equal((await toggleCompact(false)).ok, true);
+    for (let n = 0; n < 30 && !await unmodified(); n++) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(await unmodified(), true);
+    assert.equal(await remote.executeJavaScriptInIsolatedWorld(1023, [{ code:'typeof globalThis.__vxchatNavigationScope === "function"' }]), true);
+    assert.equal(await remote.executeJavaScript('document.querySelector("#draft").value'), 'synthetic retained draft');
     phase = 'scope_document';
     await remote.executeJavaScript('location.href = "https://example.test/article"');
     for (let n = 0; n < 30 && !opened.length; n++) await new Promise(resolve => setTimeout(resolve, 20));
@@ -607,12 +630,16 @@ ready.then(async () => {
     const afterGateState = await shell.executeJavaScript('window.vxchat.command({ action: "state" })');
     const gateTab = afterGateState.state.tabs.find(t => t.id === tabID);
     assert.equal(gateTab.setup.confirmed, false, 'Login gate redirect must clear setup confirmation');
+    const diagnostic = fs.readFileSync(path.join(temporary, 'messenger_log.json'), 'utf8');
+    assert.ok(JSON.parse(diagnostic).rows.some(row => row.event === 'redirect' && row.route === 'auth'));
+    assert.doesNotMatch(diagnostic, /facebook.com|fixture|draft|attachment_id|https:|next=/);
     assert.notEqual(gateTab.status, 'error', 'Login gate redirect must never show load_failed error state');
   } finally { electron.shell.openExternal = originalOpenForGate; }
 
   await shell.executeJavaScript(`window.vxchat.command({ action: "close", tab_id: ${JSON.stringify(tabID)} })`);
   partition.protocol.unhandle('https');
 
+  const logAfterMessenger = fs.readFileSync(path.join(temporary, 'messenger_log.json'), 'utf8');
   phase = 'window_close_reopen_starts_empty';
   await aiSession.protocol.handle('https', () => new Response('<!doctype html><title>Synthetic AI Reopen</title><textarea></textarea>', { headers: { 'content-type': 'text/html' } }));
   const zaloSession = session.fromPartition('persist:service-zalo');
@@ -621,6 +648,7 @@ ready.then(async () => {
   const reopenZaloReady = nextPage(); await shell.executeJavaScript('document.querySelector("[data-launch-service=zalo]").click()'); await reopenZaloReady;
   const beforeCloseState = (await shell.executeJavaScript('window.vxchat.command({ action: "state" })')).state;
   assert.equal(beforeCloseState.tabs.length, 2);
+  assert.equal(fs.readFileSync(path.join(temporary, 'messenger_log.json'), 'utf8'), logAfterMessenger);
 
   const shellDestroyed = once(shell, 'destroyed');
   primaryWindow.close();

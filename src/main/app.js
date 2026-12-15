@@ -17,6 +17,7 @@ const { SERVICES } = require('../core/services');
 const { TabEngine } = require('../core/tab_engine');
 const { ProfileStore, defaultProfiles } = require('../core/profile_store');
 const { SessionPolicy } = require('./session_policy');
+const { MessengerLog } = require('./messenger_log');
 const { ContentOwner } = require('./content_owner');
 const { DownloadRegistry } = require('./download_registry');
 const { installIPC } = require('./ipc');
@@ -125,6 +126,7 @@ function buildMenu() {
 }
 async function createWindow() {
   const root = app.getPath('userData'); fs.mkdirSync(root, { recursive: true });
+  const messengerLog = new MessengerLog(path.join(root, 'messenger_log.json'), app.getVersion());
   const prefFile = path.join(root, 'preferences_v1.json');
   preferences = await recoverable(prefFile, () => new PreferencesStore(prefFile), () => ({ ...DEFAULTS })); if (!preferences) return;
   const permissionFile = path.join(root, 'permissions_v1.json');
@@ -152,7 +154,7 @@ async function createWindow() {
   downloads = new DownloadRegistry({ shell: electron.shell, directory: app.getPath('downloads'), getPreferences: () => preferences.snapshot(), changed: () => {const records=downloads.snapshot();ipc?.broadcast('downloads',records);completionTracker.update(records);} });
   windowClosing = false; windowClosePending = false;
   policy = new SessionPolicy({ session, dialog, window, resolveOwner: wc => owners.get(wc), permissionStore, downloads, systemPreferences: electron.systemPreferences, getLanguage, contentsFromFrame: frame => electron.webContents.fromFrame(frame), selectDisplaySource: createDisplayPicker({ desktopCapturer: electron.desktopCapturer, Menu, window, getLanguage }) });
-  engine = new TabEngine({ store, profileStore, permissionStore, onChange: changed, createOwner: args => new ContentOwner({ ...args, electron, window, sessionPolicy: policy, register: (wc, owner) => {owners.set(wc, owner);wc.on('before-input-event',dismissDownloadPanel);wc.on('input-event',dismissOnContentInput);wc.on('context-menu',hideDownloadPanel);wc.on('focus',hideDownloadPanel);}, unregister: wc => {owners.delete(wc);wc.removeListener('before-input-event',dismissDownloadPanel);wc.removeListener('input-event',dismissOnContentInput);wc.removeListener('context-menu',hideDownloadPanel);wc.removeListener('focus',hideDownloadPanel);}, changed, getLanguage, serviceState, getZoom: id => { const z = preferences.snapshot().zoom_levels; const inst = engine?.state?.instances?.find(i => i.id === id); return z[id] || (inst && z[`default_${inst.service_id}`]) || 1; }, getChromeHeight: () => contentTop, getStartURL: id => id === 'slack' ? preferences.snapshot().slack_workspace_url : null }) });
+  engine = new TabEngine({ store, profileStore, permissionStore, onChange: changed, createOwner: args => new ContentOwner({ ...args, messengerLog: args.instance.service_id === 'messenger' ? messengerLog : null, electron, window, sessionPolicy: policy, register: (wc, owner) => {owners.set(wc, owner);wc.on('before-input-event',dismissDownloadPanel);wc.on('input-event',dismissOnContentInput);wc.on('context-menu',hideDownloadPanel);wc.on('focus',hideDownloadPanel);}, unregister: wc => {owners.delete(wc);wc.removeListener('before-input-event',dismissDownloadPanel);wc.removeListener('input-event',dismissOnContentInput);wc.removeListener('context-menu',hideDownloadPanel);wc.removeListener('focus',hideDownloadPanel);}, changed, getLanguage, serviceState, getMessengerCompact: () => preferences.snapshot().messenger_compact, getZoom: id => { const z = preferences.snapshot().zoom_levels; const inst = engine?.state?.instances?.find(i => i.id === id); return z[id] || (inst && z[`default_${inst.service_id}`]) || 1; }, getChromeHeight: () => contentTop, getStartURL: id => id === 'slack' ? preferences.snapshot().slack_workspace_url : null }) });
   let boundsTimer = null;
   const scheduleBoundsSave = () => {
     if (boundsTimer) clearTimeout(boundsTimer);
@@ -168,8 +170,13 @@ async function createWindow() {
     scheduleBoundsSave();
   };
   const savePreferences = work => {
+    const previousCompact = preferences.snapshot().messenger_compact;
     let value; try { value = work(); } catch (error) { if (['invalid_preferences', 'invalid_workspace_url'].includes(error.message)) throw error; throw new Error('config_write_failed'); }
-    for (const owner of engine?.owners.values() || []) owner.applyZoom();
+    for (const owner of engine?.owners.values() || []) {
+      owner.applyZoom();
+      if (previousCompact !== value.messenger_compact) owner.refreshMessengerLayout();
+    }
+    if (previousCompact !== value.messenger_compact) changed();
     ipc?.broadcast('preferences', value); buildMenu(); return { preferences: value };
   };
   let customServiceOpQueue = Promise.resolve();
@@ -180,6 +187,11 @@ async function createWindow() {
   };
   ipc = installIPC({ ipcMain, shellContents: shellView.webContents, shellURL: pathToFileURL(shellFile).href, engine, onSettings: () => { downloadPanel?.hide(); openUtility('settings'); }, dispatch: async (command, client) => {
     switch (command.action) {
+      case 'messenger_log': {
+        const log = messengerLog.control(command.operation);
+        if (command.operation === 'reveal' && fs.existsSync(messengerLog.file)) electron.shell.showItemInFolder(messengerLog.file);
+        return { log };
+      }
       case 'preferences_get': return { preferences: preferences.snapshot() };
       case 'preferences_update': return savePreferences(() => preferences.update(command.patch));
       case 'preferences_migrate': return savePreferences(() => preferences.migrate(command.patch));

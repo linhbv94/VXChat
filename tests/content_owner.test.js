@@ -26,7 +26,7 @@ function fixture(serviceID = 'slack', overrides = {}) {
   const instance = defaultInstances().find(i => i.service_id === serviceID);
   const window = { isDestroyed: () => false, getContentBounds: () => ({ width: 1000, height: 800 }), contentView: { addChildView: view => children.add(view), removeChildView: view => children.delete(view) } };
   const electron = { WebContentsView: class { constructor(options) { this.options = options; this.webContents = new Contents(); } setBounds(bounds) { this.bounds = bounds; } }, dialog: { showMessageBox: async () => ({ response: 0 }) }, shell: { openExternal: async () => {} } };
-  const owner = new ContentOwner({ tab: { id: 'tab', label: 'Fixture' }, instance, generation: 'fixture', isLive: () => true, electron, window, sessionPolicy: { get: () => ({}) }, register: (wc, o) => registry.set(wc, o), unregister: wc => registry.delete(wc), changed: () => updates++, getChromeHeight: () => 90, ...overrides });
+  const owner = new ContentOwner({ tab: { id: 'tab', label: 'Fixture' }, instance, generation: 'fixture', isLive: () => true, electron, window, sessionPolicy: { get: () => ({}) }, register: (wc, o) => registry.set(wc, o), unregister: wc => registry.delete(wc), changed: () => updates++, getMessengerCompact: () => true, getChromeHeight: () => 90, ...overrides });
   return { owner, wc: owner.view.webContents, registry, children, updates: () => updates };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -238,4 +238,19 @@ test('late ERR_FAILED (-2) from an aborted external redirect cannot mark a newer
   assert.equal(owner.status, 'ready');
   assert.equal(owner.errorCode, null);
   owner.dispose();
+});
+test('Messenger logging never attaches to other services even when enabled', () => {
+  const events = [];
+  const messengerLog = { enabled:true, record:event => events.push(event) };
+  for (const instance of defaultInstances()) {
+    if (instance.service_id === 'messenger') continue;
+    const { owner, wc } = fixture(instance.service_id, { messengerLog });
+    assert.equal(owner.traceMessenger, undefined);
+    wc.emit('did-fail-load', {}, -2, 'test', 'https://fixture.test/', true);
+    owner.dispose();
+  }
+  assert.deepEqual(events, []);
+  const { owner } = fixture('messenger', { messengerLog });
+  owner.dispose();
+  assert.deepEqual(events, ['open','closed']);
 });
