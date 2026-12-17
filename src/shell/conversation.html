@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>VXChat</title>
+<link rel="stylesheet" href="shell.css"><link rel="stylesheet" href="conversation.css"></head>
+<body>
+<header><small id="platform"></small><h1 id="title"></h1></header>
+<div class="tools"><div id="scope"><button id="loaded" aria-pressed="true"></button><button id="full" aria-pressed="false"></button><button id="select" aria-pressed="false"></button></div>
+<label id="allRow" hidden><input type="checkbox" id="all"><span id="allLabel"></span></label></div>
+<p id="note"></p>
+<div id="scan" hidden><span id="scanText" role="status"></span><button id="scanAction"></button></div>
+<main id="list"></main>
+<section><strong id="counts"></strong><span id="status" role="status"></span></section>
+<footer><button id="cancel"></button><button id="copy"></button><select id="format"><option value="md">Markdown (.md)</option><option value="txt">Plain Text (.txt)</option></select><button id="save"></button></footer>
+<script src="conversation.js"></script></body></html>

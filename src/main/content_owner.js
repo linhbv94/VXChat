@@ -1,4 +1,5 @@
 'use strict';
+const {geminiChat}=require('../adapters/gemini_export');
 const { randomUUID } = require('node:crypto');
 const { service, httpsURL, popupDisposition, slackClientURL, externalWebURL, navigationKind } = require('../core/services');
 const { Workflow, routeStage, navigationDecision, canHandoff } = require('../core/workflow');
@@ -70,7 +71,10 @@ class ContentOwner {
   snapshot() {
     const url = this.view.webContents.getURL(); const confirmed = this.serviceState.entry(this.instance.id).setup_confirmed;
     const stage = routeStage(this.instance.service_id, url);
-    return { location: httpsURL(url)?.hostname || null, setup: { confirmed, can_confirm: this.instance.service_id === 'messenger' && ['setup', 'client'].includes(stage) && this.status !== 'loading', compact: this.getMessengerCompact() && compactAllowed(url, confirmed) }, workflow: this.workflow.snapshot(), issue: this.issue, error_code: this.errorCode, popups: [...this.popupRecords.values()].map(({ id, stage, origin }) => ({ id, stage, origin })) };
+    const googleURL=this.instance.service_id==='gemini' && httpsURL(url);
+    const googleRejected=googleURL?.origin==='https://accounts.google.com' &&
+      /^\/(?:v\d+\/)?signin\/rejected\/?$/.test(googleURL.pathname);
+    return { google_signin_rejected: googleRejected, gemini_chat: this.instance.service_id==='gemini' && geminiChat(url), location: httpsURL(url)?.hostname || null, setup: { confirmed, can_confirm: this.instance.service_id === 'messenger' && ['setup', 'client'].includes(stage) && this.status !== 'loading', compact: this.getMessengerCompact() && compactAllowed(url, confirmed) }, workflow: this.workflow.snapshot(), issue: this.issue, error_code: this.errorCode, popups: [...this.popupRecords.values()].map(({ id, stage, origin }) => ({ id, stage, origin })) };
   }
   startURL() { return this.serviceState.startURL(this.instance, this.getStartURL?.(this.instance.service_id)); }
   decision(url, record = null, redirected = false) {

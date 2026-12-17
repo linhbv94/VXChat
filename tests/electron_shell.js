@@ -215,6 +215,16 @@ ready.then(async () => {
   const nextPage = () => new Promise(resolve => app.once('web-contents-created', (_e, contents) => contents.once('did-finish-load', () => resolve(contents))));
   const settingsReady = nextPage(); await shell.executeJavaScript('window.vxchat.command({ action: "settings" })');
   const settings = await settingsReady;
+  const mainHost=BaseWindow.getAllWindows().find(w=>w.getTitle()==='VXChat');
+  const settingsHost=BaseWindow.getAllWindows().find(w=>w.getTitle().includes('Cài đặt'));
+  const originalTheme=(await settings.executeJavaScript('window.vxchat.command({action:"preferences_get"})')).preferences.theme;
+  for(const theme of ['dark','black','light',originalTheme]){
+    const result=await settings.executeJavaScript('window.vxchat.command({action:"preferences_update",patch:{theme:'+JSON.stringify(theme)+'}})');
+    assert.ok(result.ok);
+    assert.equal(electron.nativeTheme.themeSource,theme==='black'?'dark':theme);
+    const expected=theme==='black'?'#000000':electron.nativeTheme.shouldUseDarkColors?'#141821':'#f8fafc';
+    for(const host of [mainHost,settingsHost]) assert.equal(host.getBackgroundColor().toLowerCase(),expected);
+  }
   assert.equal((await settings.executeJavaScript('window.vxchat.command({ action: "preferences_get" })')).ok, true);
   assert.equal((await shell.executeJavaScript('window.vxchat.command({ action:"messenger_log", operation:"start" })')).ok, false);
   assert.equal((await settings.executeJavaScript('window.vxchat.command({ action:"messenger_log", operation:"status" })')).log.enabled, false);
@@ -260,16 +270,38 @@ ready.then(async () => {
   assert.equal(await shell.executeJavaScript('document.querySelector("[data-launch-service=chatgpt]").classList.contains("is-unopened")'),false);
   assert.equal(await shell.executeJavaScript('document.getElementById("page-location").nextElementSibling.id'),'manage-services');
   await captureLauncher('launcher_two_chatgpt_vi.png');
+  phase='conversation_export'; await require('./export_fixture').exportFixture({shell,remote:secondAI,electron,nextPage,temporary});
   assert.equal(await shell.executeJavaScript('document.querySelectorAll(".service-group").length'),10);
   for(const tab of aiState.tabs)await shell.executeJavaScript(`window.vxchat.command({action:'close',tab_id:${JSON.stringify(tab.id)}})`);
   assert.equal(await shell.executeJavaScript('document.querySelectorAll(".service-group").length'),10,'Closing the last tab retains all service shortcuts');
   aiSession.protocol.unhandle('https');
   phase='google_shared_session_and_meet';
   const googleSession=session.fromPartition('persist:service-google');
-  await googleSession.protocol.handle('https',()=>new Response('<!doctype html><title>Synthetic Google</title><p>Google Workspace</p>',{headers:{'content-type':'text/html'}}));
+  const googleUA=new Map();
+  await googleSession.protocol.handle('https',req=>{
+    googleUA.set(new URL(req.url).hostname,req.headers.get('user-agent'));
+    return new Response('<!doctype html><title>Synthetic Google</title><p>Google Workspace</p>',{headers:{'content-type':'text/html'}});});
   const gmailReady=nextPage();await shell.executeJavaScript('document.querySelector("[data-launch-service=gmail]").click()');const gmailWC=await gmailReady;
   const geminiReady=nextPage();await shell.executeJavaScript('document.querySelector("[data-launch-service=gemini]").click()');const geminiWC=await geminiReady;
   assert.equal(gmailWC.session,geminiWC.session,'Gmail and Gemini must share persist:service-google');
+  assert.equal(gmailWC.getUserAgent(),geminiWC.getUserAgent());
+  const userAgent=await geminiWC.executeJavaScript('navigator.userAgent');
+  assert.equal(userAgent,gmailWC.getUserAgent());
+  await geminiWC.loadURL('https://accounts.google.com/v3/signin/rejected?private=fixture-secret');
+  console.log('Google fixture UA',userAgent,JSON.stringify([...googleUA]));
+  assert.equal(await shell.executeJavaScript('document.getElementById("workflow").innerText.includes("Mở Gmail")'),true);
+  assert.ok(!JSON.stringify(await shell.executeJavaScript('window.vxchat.command({action:"state"})')).includes('fixture-secret'));
+  await shell.executeJavaScript('document.querySelector("#workflow button").click()');
+  const redirected=(await shell.executeJavaScript('window.vxchat.command({action:"state"})')).state;
+  assert.equal(redirected.tabs.length,2);
+  assert.equal(redirected.tabs.find(t=>t.id===redirected.active_tab_id).service_id,'gmail');
+  const gemTab=redirected.tabs.find(t=>t.service_id==='gemini');
+  await shell.executeJavaScript('window.vxchat.command('+JSON.stringify({action:'select',tab_id:gemTab.id})+')');
+  const reopened=once(geminiWC,'did-finish-load');
+  await shell.executeJavaScript('document.querySelector("#workflow button:last-child").click()');
+  await reopened;
+  assert.equal(geminiWC.getURL(),'https://gemini.google.com/app');
+  await require("./gemini_fixture").geminiFixture(shell,geminiWC,nextPage);
   const meetReady=nextPage();await gmailWC.executeJavaScript('window.open("https://meet.google.com/abc-defg-hij","vxchat_meet_fixture"); undefined');const meetWC=await meetReady;
   const meetWindow=electron.BrowserWindow.fromWebContents(meetWC);
   assert.equal(meetWC.session,gmailWC.session,'Meet window must share the Google profile session');

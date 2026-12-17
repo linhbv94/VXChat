@@ -18,6 +18,7 @@ const { TabEngine } = require('../core/tab_engine');
 const { ProfileStore, defaultProfiles } = require('../core/profile_store');
 const { SessionPolicy } = require('./session_policy');
 const { MessengerLog } = require('./messenger_log');
+const { createExport } = require('./conversation_export');
 const { ContentOwner } = require('./content_owner');
 const { DownloadRegistry } = require('./download_registry');
 const { installIPC } = require('./ipc');
@@ -50,6 +51,26 @@ let chromeHeight = 68; let contentTop = 68;
 let updates = null; let updateNotice = null; let initialUpdateChecked = false;
 let downloadPanel = null; let createWindowPromise = null;
 const secondary = new Map();
+function syncAppearance() {
+  const theme=preferences.snapshot().theme;
+  const source=theme==='black'?'dark':theme;
+  if(electron.nativeTheme.themeSource!==source) electron.nativeTheme.themeSource=source;
+}
+function windowColor() {
+  if(preferences.snapshot().theme==='black') return '#000000';
+  return electron.nativeTheme.shouldUseDarkColors?'#141821':'#f8fafc';
+}
+function paintWindows() {
+  const color=windowColor();
+  for(const host of [window,...secondary.values()]) {
+    if(host && !host.isDestroyed()) host.setBackgroundColor(color);
+  }
+  if(process.platform==='win32' && window && !window.isDestroyed()){
+    const light=color==='#f8fafc';
+    window.setTitleBarOverlay({color:light?'#f1f5f9':color==='#000000'?'#080808':'#181b24',
+      symbolColor:light?'#0f172a':'#f8fafc'});
+  }
+}
 const getLanguage = () => preferences?.snapshot().language || 'vi';
 const t = key => text(getLanguage(), key);
 const uiFile = name => path.join(__dirname, `../shell/${name}.html`);
@@ -75,16 +96,19 @@ function dismissOnContentInput(_event,input){
     ipc?.broadcast('dismiss',{});
   }
 }
+let exportJob;
 function openUtility(role) {
   const existing = secondary.get(role);
   if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return; }
-  const utility = new BaseWindow({ width: 672, height: 560, minWidth: 600, minHeight: 500, title: `VXChat — ${t(role)}`, show: !qaProfile, backgroundColor: '#141821' });
+  const utility = new BaseWindow({ width: 672, height: 560, minWidth: 600, minHeight: 500, title: role==='conversation' ? (getLanguage()==='en'?'Export Conversation':'Xuất hội thoại') : `VXChat — ${t(role)}`, show: !qaProfile, backgroundColor: windowColor() });
   secondary.set(role, utility);
   const file = uiFile(role); const view = localView(file); utility.contentView.addChildView(view);
   const unregister = ipc.register(view.webContents, role, pathToFileURL(file).href, () => utility.close());
   const resize = () => { if (!utility.isDestroyed()) { const { width, height } = utility.getContentBounds(); view.setBounds({ x: 0, y: 0, width, height }); } };
   utility.on('resize', resize); resize();
-  utility.once('closed', () => { unregister(); if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false }); if (secondary.get(role) === utility) secondary.delete(role); });
+  utility.once('closed', () => {
+    if (role==='conversation') { exportJob?.dispose(); exportJob=null; }
+    unregister(); if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false }); if (secondary.get(role) === utility) secondary.delete(role); });
   void view.webContents.loadFile(file).catch(() => utility.destroy());
 }
 async function recoverable(file, construct, defaults) {
@@ -136,20 +160,26 @@ async function createWindow() {
   const stateFile = path.join(root, 'tabs_state_v2.json');
   const store = await recoverable(stateFile, () => { const value = new StateStore(stateFile); value.load(); return value; }, initialState); if (!store) return;
   const savedState = store.load();
-  if (!store.needsInitialSave && (savedState.tabs.length > 0 || savedState.active_tab_id !== null)) {
+  const previewChatGPT = !app.isPackaged && !qaProfile && process.argv.includes('--preview-chatgpt');
+  if ((previewChatGPT || !store.needsInitialSave) && (savedState.tabs.length > 0 || savedState.active_tab_id !== null)) {
     store.save({ ...savedState, tabs: [], active_tab_id: null });
   }
   const profileFile = path.join(root, 'profiles_v1.json');
   const profileStore = await recoverable(profileFile, () => new ProfileStore(profileFile), () => ({ schema_version: 1, profiles: defaultProfiles() })); if (!profileStore) return;
   windowState = new WindowStateStore(path.join(root, 'window_state_v1.json'));
+  syncAppearance();
   const initialWindow = windowState.restore(electron.screen);
-  window = new BaseWindow({ ...(initialWindow.x !== undefined ? { x: initialWindow.x, y: initialWindow.y } : {}), width: initialWindow.width, height: initialWindow.height, minWidth: 800, minHeight: 600, title: 'VXChat', backgroundColor: '#141821', ...primaryWindowOptions(process.platform), show: !qaProfile });
+  window = new BaseWindow({ ...(initialWindow.x !== undefined ? { x: initialWindow.x, y: initialWindow.y } : {}), width: initialWindow.width, height: initialWindow.height, minWidth: 800, minHeight: 600, title: 'VXChat', backgroundColor: windowColor(), ...primaryWindowOptions(process.platform), show: !qaProfile });
+  paintWindows();
+  electron.nativeTheme.on('updated',paintWindows);
   if (!qaProfile) {
     if (initialWindow.full_screen) window.setFullScreen?.(true);
     else if (initialWindow.maximized) window.maximize?.();
   }
   const shellFile = uiFile('index'); const shellView = localView(shellFile); shellView.setBackgroundColor?.('#00000000'); window.contentView.addChildView(shellView);
-  const owners = new Map(); const changed = () => { if (engine) ipc?.broadcast('state', engine.snapshot()); updateNotice?.resize(); downloadPanel?.resize(); };
+  const owners = new Map(); const changed = () => {
+    if (exportJob && !exportJob.valid()) secondary.get('conversation')?.close();
+    if (engine) ipc?.broadcast('state', engine.snapshot()); updateNotice?.resize(); downloadPanel?.resize(); };
   const completionTracker=createDownloadFeedbackTracker({onCue:()=>{ if (contentTop === 68) downloadPanel?.show(); }});completionTracker.update([]);
   downloads = new DownloadRegistry({ shell: electron.shell, directory: app.getPath('downloads'), getPreferences: () => preferences.snapshot(), changed: () => {const records=downloads.snapshot();ipc?.broadcast('downloads',records);completionTracker.update(records);} });
   windowClosing = false; windowClosePending = false;
@@ -177,6 +207,7 @@ async function createWindow() {
       if (previousCompact !== value.messenger_compact) owner.refreshMessengerLayout();
     }
     if (previousCompact !== value.messenger_compact) changed();
+    syncAppearance(); paintWindows();
     ipc?.broadcast('preferences', value); buildMenu(); return { preferences: value };
   };
   let customServiceOpQueue = Promise.resolve();
@@ -192,6 +223,19 @@ async function createWindow() {
         if (command.operation === 'reveal' && fs.existsSync(messengerLog.file)) electron.shell.showItemInFolder(messengerLog.file);
         return { log };
       }
+      case 'export_open': {
+        downloadPanel?.hide();
+        if (!secondary.has('conversation')) exportJob=createExport(engine,command.tab_id,electron,getLanguage);
+        openUtility('conversation');
+        return {};
+      }
+      case 'export_full':
+      case 'export_full_write':
+      case 'export_cancel':
+      case 'export_progress':
+      case 'export_read':
+      case 'export_write':
+        return exportJob.run(command,secondary.get('conversation'));
       case 'preferences_get': return { preferences: preferences.snapshot() };
       case 'preferences_update': return savePreferences(() => preferences.update(command.patch));
       case 'preferences_migrate': return savePreferences(() => preferences.migrate(command.patch));
@@ -311,6 +355,7 @@ async function createWindow() {
   shellView.webContents.once('did-finish-load', () => { changed(); ipc?.broadcast('updates', updates.snapshot()); });
   window.on('resize', resize); window.on('move', scheduleBoundsSave); resize();
   await shellView.webContents.loadFile(shellFile); engine.start(); resize();
+  if (previewChatGPT) await engine.add('chatgpt');
   await recordReleaseQA(app,session,releaseQA);
   if (app.isPackaged && (!initialUpdateChecked || ['idle', 'error'].includes(updates.snapshot().state))) { initialUpdateChecked = true; void updates.check(); }
   window.on('close', event => {
@@ -340,6 +385,7 @@ async function createWindow() {
     })().finally(() => { windowClosePending = false; });
   });
   window.on('closed', () => {
+    electron.nativeTheme.removeListener('updated',paintWindows);
     if (boundsTimer) { clearTimeout(boundsTimer); boundsTimer = null; }
     for (const utility of secondary.values()) if (!utility.isDestroyed()) utility.destroy();
     downloadPanel?.dispose(); downloadPanel = null;

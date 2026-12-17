@@ -4,6 +4,7 @@ const { PRESET_CUSTOM_ICONS } = require('../core/preferences_store');
 const SERVICE_IDS = Object.keys(SERVICES);
 const isCustomServiceId = id => typeof id === 'string' && /^custom_[a-f0-9]{32}$/.test(id);
 const SHAPES = {
+  export_open:['tab_id'], export_read:[], export_full:[], export_cancel:[], export_progress:[], export_full_write:['format','indices'], export_write:['format','indices'],
   state: [], add: ['service_id'], select: ['tab_id'], close: ['tab_id'], reload: ['tab_id'], home: ['tab_id'], confirm_setup: ['tab_id'], setup_reset: ['tab_id'], app_menu: [], reorder: ['tab_ids'],
   focus_popup: ['tab_id', 'popup_id'], close_popup: ['tab_id', 'popup_id'], settings: [], downloads: [], download_panel: [], download_panel_hide: [],
   preferences_get: [], preferences_update: ['patch'], preferences_migrate: ['patch'], preferences_reset: [], metadata: [], repository_open: [], window_close: [],
@@ -12,7 +13,8 @@ const SHAPES = {
   custom_service_create: ['icon_key', 'label', 'login_url', 'service_url'], custom_service_delete: ['service_id']
 };
 const ROLES = {
-  shell: ['state', 'add', 'select', 'close', 'reload', 'home', 'confirm_setup', 'setup_reset', 'app_menu', 'reorder', 'focus_popup', 'close_popup', 'settings', 'downloads', 'download_panel', 'download_panel_hide', 'preferences_get', 'preferences_update', 'preferences_migrate', 'metadata', 'layout', 'account_create', 'account_update', 'account_delete', 'instance_open', 'custom_service_create', 'custom_service_delete'],
+  conversation:['export_full','export_cancel','export_progress','export_full_write','export_read','export_write','preferences_get','window_close'],
+  shell: ['export_open','state', 'add', 'select', 'close', 'reload', 'home', 'confirm_setup', 'setup_reset', 'app_menu', 'reorder', 'focus_popup', 'close_popup', 'settings', 'downloads', 'download_panel', 'download_panel_hide', 'preferences_get', 'preferences_update', 'preferences_migrate', 'metadata', 'layout', 'account_create', 'account_update', 'account_delete', 'instance_open', 'custom_service_create', 'custom_service_delete'],
   settings: ['messenger_log', 'preferences_get', 'preferences_update', 'preferences_reset', 'metadata', 'repository_open', 'window_close', 'permission_list', 'permission_revoke', 'slack_open','download_directory_choose','zoom_update','update_state','update_check','update_install','update_dismiss', 'account_create', 'account_update', 'account_delete', 'instance_open'],
   updates:['preferences_get','update_state','update_check','update_install','update_dismiss','update_layout'],
   downloads: ['preferences_get', 'download_list', 'download_cancel', 'download_open', 'download_reveal', 'download_clear', 'window_close','downloads']
@@ -28,6 +30,13 @@ function validCommand(command) {
     if (command.content_top !== undefined && (!Number.isInteger(command.content_top) || command.content_top < 68 || command.content_top > 520)) return false;
   } else if (keys.join() !== baseKeys.join()) {
     return false;
+  }
+  if (command.action === 'export_write' || command.action === 'export_full_write') {
+    if (command.action === 'export_full_write' && command.indices!==null) return false;
+    const {format,indices}=command;
+    return ['md','txt','copy'].includes(format) && (indices===null ||
+      (Array.isArray(indices) && indices.length>0 && indices.length<=4000 &&
+       new Set(indices).size===indices.length && indices.every(i=>Number.isInteger(i) && i>=0 && i<4000)));
   }
   if (command.action === 'messenger_log') return ['status','start','stop','mark','reveal','clear'].includes(command.operation);
   return required.every(key => {

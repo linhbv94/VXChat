@@ -10,7 +10,7 @@ async function installImageSurface(fit, scale) {
   if (!img) return false;
   try { await img.decode(); } catch { return false; }
   if (!img.naturalWidth) return false;
-  document.body.style.cssText = 'margin:0;min-height:100vh;overflow:auto;background:#202124;';
+  document.body.style.cssText = 'margin:0;min-height:100vh;overflow:auto;color-scheme:light dark;background:light-dark(#f8fafc,#202124);';
   img.style.cssText = 'display:block;margin:auto;' + (fit ? 'max-width:100vw;max-height:100vh;object-fit:contain;' : `max-width:none;max-height:none;width:${img.naturalWidth * scale}px;height:${img.naturalHeight * scale}px;`);
   if (!globalThis.__vxchatImagePan) {
     globalThis.__vxchatImagePan = true; let pan = null;

@@ -217,6 +217,9 @@ function updateStaticLabels() {
     ? 'Open full Facebook (account management / log out)'
     : 'Mở Facebook đầy đủ (quản lý tài khoản / đăng xuất)';
   document.getElementById('page-location').setAttribute('aria-label', currentLang === 'en' ? 'Current page domain' : 'Tên miền trang hiện tại');
+  const exportButton=document.getElementById('export-btn');
+  exportButton.title=currentLang==='en'?'Export Conversation':'Xuất hội thoại';
+  exportButton.setAttribute('aria-label',exportButton.title);
   document.getElementById('downloads-btn').title = currentLang === 'en' ? 'Downloads' : 'Tệp đã tải';
   for (const element of [addBtn, reloadBtn, settingsBtn, document.getElementById('downloads-btn'), document.getElementById('setup-btn')]) if (element) element.setAttribute('aria-label', element.title);
   const manage = document.getElementById('manage-services');
@@ -1398,6 +1401,7 @@ function render(state) {
   const location = document.getElementById('page-location');
   location.textContent = active?.location || '';
   location.title = location.textContent;
+  document.getElementById('export-btn').hidden = !(active?.gemini_chat || (active?.service_id==='chatgpt' && active.location==='chatgpt.com'));
   document.getElementById('setup-btn').hidden = active?.service_id !== 'messenger';
   updateOverflow();
 }
@@ -1438,6 +1442,24 @@ function renderWorkflow(state) {
   };
   if (tab) {
     const messages = [];
+    if (tab.service_id==='gemini' && tab.google_signin_rejected) {
+      const currentInstance=state.instances.find(i=>i.id===tab.instance_id);
+      const mail=state.instances.find(i=>i.service_id==='gmail' && i.partition && i.partition===currentInstance?.partition);
+      const label=document.createElement('span');
+      label.textContent=mail ? (en?'Google declined sign-in. If Gmail sign-in succeeds in this profile, return here and reopen Gemini.':'Google từ chối đăng nhập. Nếu đăng nhập được Gmail cùng hồ sơ, hãy quay lại đây và mở lại Gemini.') :
+        (en?'Google declined sign-in in this window.':'Google từ chối đăng nhập trong cửa sổ này.');
+      workflow.append(label);
+      if(mail) {
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=en?'Open Gmail':'Mở Gmail';
+        button.onclick=()=>command({action:'instance_open',instance_id:mail.id});
+        workflow.append(button);
+      }
+      addButton(en?'Reopen Gemini':'Mở lại Gemini','home');
+      workflow.hidden=false;
+      return;
+    }
     const pendingSetup = tab.service_id === 'messenger' && !tab.setup?.confirmed;
     if (pendingSetup) messages.push(en ? 'Finish Facebook sign-in. Save or skip saving your login, then confirm here.' : 'Đăng nhập Facebook, chọn lưu hoặc bỏ qua lưu đăng nhập, rồi xác nhận tại đây.');
     if (tab.status === 'error') messages.push(en ? 'Page could not load. Try reloading.' : 'Không tải được trang. Thử tải lại.');
@@ -1455,6 +1477,9 @@ function renderWorkflow(state) {
   }
   workflow.hidden = !workflow.childElementCount;
 }
+document.getElementById('export-btn').onclick = () => {
+  if (current?.active_tab_id) void command({action:'export_open',tab_id:current.active_tab_id});
+};
 document.getElementById('setup-btn').onclick = () => { if (current?.active_tab_id) void command({ action: 'setup_reset', tab_id: current.active_tab_id }); };
 document.getElementById('menu-btn').onclick = () => command({ action: 'app_menu' });
 void window.vxchat.command({ action: 'metadata' }).then(result => { if (result.ok) document.documentElement.dataset.platform = result.metadata.platform; }).catch(() => {});
