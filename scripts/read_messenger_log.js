@@ -4,6 +4,18 @@ const path = require('node:path');
 const os = require('node:os');
 const { readJSON } = require('../src/core/atomic_json');
 const { clean } = require('../src/main/messenger_log');
+const {restoreActivity}=require('../src/main/messenger_activity');
+function activity(rows) {
+  return restoreActivity(rows).map(({time,last,firstError,firstSent,firstReply,firstWs,firstAuth,...counters})=>({
+    utc:new Date(time).toISOString(),...counters,
+    lastUtc:last===undefined?undefined:new Date(last).toISOString(),
+    firstSentUtc:firstSent===undefined?undefined:new Date(firstSent).toISOString(),
+    firstReplyUtc:firstReply===undefined?undefined:new Date(firstReply).toISOString(),
+    firstWsUtc:firstWs===undefined?undefined:new Date(firstWs).toISOString(),
+    firstAuthUtc:firstAuth===undefined?undefined:new Date(firstAuth).toISOString(),
+    firstErrorUtc:firstError===undefined?undefined:new Date(firstError).toISOString()
+  }));
+}
 const mode = process.argv[2] || '--release';
 if (!['--release','--dev'].includes(mode)) throw Error('Use --release or --dev');
 const profile = mode === '--dev' ? 'chromium_dev' : 'chromium_v2';
@@ -22,6 +34,7 @@ try {
   const after = last ? recent.filter(row => row.utc > last.utc) : recent;
   console.log(JSON.stringify({ profile, status:'ok', enabled:raw.enabled === true,
     last_writer:{app:version(raw.version), electron:version(raw.electron)},
+    activity:activity(raw.activity),checkpointActivity:activity(raw.checkpointActivity),
     trigger, incident:incident.slice(-40), recent:after.slice(-40) }, null, 2));
 } catch (error) {
   console.log(JSON.stringify({profile, status:error.code === 'ENOENT' ? 'missing' : 'unreadable'}));

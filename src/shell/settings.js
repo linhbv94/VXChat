@@ -143,7 +143,7 @@ async function renderMessengerLog(operation = 'status') {
   title.className = 'vx_settings_heading';
   title.textContent = en ? 'Messenger diagnostics' : 'Nhật ký chẩn đoán Messenger';
   const note = document.createElement('p');
-  note.textContent = en ? 'Local only. Keeps the last 180 events and one incident snapshot until cleared. No URLs, cookies or messages.' : 'Chỉ lưu trên máy. Giữ 180 sự kiện gần nhất và một bản ghi sự cố đến khi xóa. Không lưu URL, cookie hay tin nhắn.';
+  note.textContent = en ? 'Local only. Keeps 180 events, 180 sleep/wake or network summaries and incident snapshots. No URLs, cookies or messages.' : 'Chỉ lưu trên máy. Giữ 180 sự kiện, 180 mốc ngủ/thức hoặc thống kê mạng và bản ghi sự cố. Không lưu URL, cookie hay tin nhắn.';
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   status.textContent = !log || log.failed ? (en ? 'Log unavailable' : 'Lỗi đọc hoặc ghi nhật ký') :

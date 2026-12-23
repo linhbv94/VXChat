@@ -444,6 +444,12 @@ ready.then(async () => {
   assert.equal(remote.getURL(), 'https://www.facebook.com/');
   assert.notEqual(await remote.executeJavaScript('getComputedStyle(document.querySelector("#global")).display'), 'none');
   const tabID = added.state.active_tab_id;
+  electron.powerMonitor.emit('suspend');
+  electron.powerMonitor.emit('resume');
+  const activity=JSON.parse(fs.readFileSync(path.join(temporary,'messenger_log.json'),'utf8')).activity;
+  assert.deepEqual(activity.slice(-2).map(r=>r.event),['suspend','resume']);
+  assert.ok(activity.some(r=>r.event==='network' && (r.sent || r.reply)));
+  console.log('Messenger power events PASS, synthetic network buckets',activity.filter(r=>r.event==='network').length);
   const setupTooltip = await shell.executeJavaScript('document.getElementById("setup-btn").title');
   assert.ok(setupTooltip.includes('quản lý tài khoản') || setupTooltip.includes('account management'));
   phase = 'await_setup_ready';
