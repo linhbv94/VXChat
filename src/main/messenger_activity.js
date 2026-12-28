@@ -2,6 +2,7 @@
 
 // Only bounded counters and wall clock times cross the persistence boundary.
 // No request identifiers, hostnames, headers, account or connection details.
+const {startupNetwork,cookieChange}=require('./messenger_startup');
 const counters=['sent','reply','ws','auth','http','reset','closed','timeout','offline','changed','aborted','other'];
 const powerEvents=['suspend','resume'];
 const bucketMs=300000;
@@ -42,6 +43,17 @@ function observeMessenger(log,electron) {
     for(const [ses,entry] of sessions) {
       const wanted=active && entry.ids.size>0;
       if(wanted===entry.attached) continue;
+      if(wanted) {
+        for(const [wc,owner] of entry.primary) log.begin(wc,owner,true);
+        entry.changed=(_event,cookie,cause,removed)=>{
+          if(!log.enabled || !/(^|\.)(facebook|messenger)\.com$/i.test(cookie?.domain||'')) return;
+          for(const wc of entry.primary.keys()) {
+            const run=log.runs.get(wc);
+            if(run) cookieChange(run,cause,removed,Date.now());
+          }
+        };
+        ses.cookies?.on('changed',entry.changed);
+      } else ses.cookies?.removeListener('changed',entry.changed);
       const api=ses.webRequest;
       // Electron has a single subscriber per hook. This is the sole owner
       // of these three non-blocking hooks on dedicated Messenger sessions.
@@ -51,9 +63,16 @@ function observeMessenger(log,electron) {
         api[hook](filter,d=>{
           if(!log.enabled || !entry.ids.has(d.webContentsId) || d.fromCache) return;
           if(!['mainFrame','xhr','webSocket','ping'].includes(d.resourceType)) return;
-          if(hook==='onSendHeaders') log.network(d.resourceType==='webSocket'?'ws':'sent');
-          else if(hook==='onErrorOccurred') log.network(errors.get(d.error)||'other');
-          else log.network([401,403].includes(d.statusCode)?'auth':d.statusCode>=400?'http':'reply');
+          const key=hook==='onSendHeaders'?(d.resourceType==='webSocket'?'ws':'sent'):
+            hook==='onErrorOccurred'?(errors.get(d.error)||'other'):
+            [401,403].includes(d.statusCode)?'auth':d.statusCode>=400?'http':'reply';
+          log.network(key);
+          const wc=entry.ids.get(d.webContentsId);
+          const run=log.runs.get(wc);
+          if(run) {
+            try { startupNetwork(run,wc,d,hook,key,Date.now()); }
+            catch { run.invalid=true; }
+          }
         });
       }
       entry.attached=wanted;
@@ -62,12 +81,17 @@ function observeMessenger(log,electron) {
   function register(wc,owner) {
     if(owner.instance.service_id!=='messenger' || owner.permissionDeniedContents?.has(wc)) return;
     const ses=wc.session;
-    if(!sessions.has(ses)) sessions.set(ses,{ids:new Set(),attached:false});
+    if(!sessions.has(ses)) sessions.set(ses,{ids:new Map(),primary:new Map(),attached:false});
     const entry=sessions.get(ses), id=wc.id;
-    entry.ids.add(id);
+    entry.ids.set(id,wc);
+    if(owner.view?.webContents===wc) {
+      entry.primary.set(wc,owner);
+      log.begin(wc,owner);
+    }
     sync();
     wc.once('destroyed',()=>{
       entry.ids.delete(id);
+      if(entry.primary.delete(wc)) log.end(wc);
       if(!entry.ids.size) {
         sync();
         sessions.delete(ses);
@@ -79,6 +103,7 @@ function observeMessenger(log,electron) {
   function dispose() {
     for(const entry of sessions.values()) entry.ids.clear();
     sync();
+    log.resetRuns();
     sessions.clear();
     sync();
     log.flush();

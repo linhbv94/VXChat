@@ -143,7 +143,7 @@ async function renderMessengerLog(operation = 'status') {
   title.className = 'vx_settings_heading';
   title.textContent = en ? 'Messenger diagnostics' : 'Nhật ký chẩn đoán Messenger';
   const note = document.createElement('p');
-  note.textContent = en ? 'Local only. Keeps 180 events, 180 sleep/wake or network summaries and incident snapshots. No URLs, cookies or messages.' : 'Chỉ lưu trên máy. Giữ 180 sự kiện, 180 mốc ngủ/thức hoặc thống kê mạng và bản ghi sự cố. Không lưu URL, cookie hay tin nhắn.';
+  note.textContent = en ? 'Local only. Compares the first 30 seconds of up to 10 Messenger starts with a checkpoint. Records network activity, cookie presence and changes, and browser identity checks. No URLs, cookie values or messages.' : 'Chỉ lưu trên máy. So sánh 30 giây đầu của tối đa 10 lần mở Messenger với lần gặp checkpoint. Ghi hoạt động mạng, sự hiện diện và thay đổi cookie, kết quả đối chiếu User-Agent. Không lưu URL, giá trị cookie hay tin nhắn.';
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   status.textContent = !log || log.failed ? (en ? 'Log unavailable' : 'Lỗi đọc hoặc ghi nhật ký') :

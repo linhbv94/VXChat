@@ -447,6 +447,10 @@ ready.then(async () => {
   electron.powerMonitor.emit('suspend');
   electron.powerMonitor.emit('resume');
   const activity=JSON.parse(fs.readFileSync(path.join(temporary,'messenger_log.json'),'utf8')).activity;
+  const startSample=JSON.parse(fs.readFileSync(path.join(temporary,'messenger_log.json'),'utf8')).activeStarts.at(-1);
+  assert.ok(startSample.persistent && startSample.sessionMatch && !startSample.partial);
+  assert.ok(startSample.seconds.some(row=>row.sent||row.reply));
+  console.log('Messenger startup fixture',JSON.stringify(startSample));
   assert.deepEqual(activity.slice(-2).map(r=>r.event),['suspend','resume']);
   assert.ok(activity.some(r=>r.event==='network' && (r.sent || r.reply)));
   console.log('Messenger power events PASS, synthetic network buckets',activity.filter(r=>r.event==='network').length);

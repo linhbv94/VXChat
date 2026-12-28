@@ -38,7 +38,7 @@ class ContentOwner {
             if (primary && secondary) ua_match = primary === secondary;
           } catch { /* Unknown if either view closed during comparison. */ }
         }
-        messengerLog.record(event, url, { ...meta, ua_match, session_match, confirmed:this.serviceState.entry(instance.id).setup_confirmed, css:!!this.presentation.key });
+        messengerLog.record(event, url, { primary:wc, source:event==='spa'?'same_document':event==='loaded'?'document_loaded':undefined, ...meta, ua_match, session_match, confirmed:this.serviceState.entry(instance.id).setup_confirmed, css:!!this.presentation.key });
       } catch { /* Diagnostics must not interrupt navigation. */ }
     };
     this.traceMessenger?.('open');
@@ -147,7 +147,7 @@ class ContentOwner {
   async navigateTo(url) {
     if (!this.live()) return;
     const decision = this.decision(url);
-    this.traceMessenger?.('request', url, { decision });
+    this.traceMessenger?.('request', url, { decision, source:'app_load' });
     if (decision !== 'allow') { if (decision === 'external') await this.openExternal(url); else { this.issue = 'navigation_blocked'; this.changed(); } return; }
     const request = ++this.requestID; this.issue = null; this.redirects = []; this.abortedExternalRedirectRequest = null; this.currentNavigationURL = url; this.abortedExternalRedirects.delete(url);
     try { await this.view.webContents.loadURL(url); }
@@ -201,7 +201,7 @@ class ContentOwner {
       if (record && routeStage(this.instance.service_id, url) === 'auth') { record.authFlow = true; record.authSeen = true; }
       if (record && !record.authFlow && record.stage === 'waiting' && windowPurpose(this.instance.service_id, url, false) === 'call') record.purpose = 'call';
       const decision = this.decision(url, record, redirected);
-      this.traceMessenger?.(redirected ? 'redirect' : 'request', url, { decision, popup:!!record });
+      this.traceMessenger?.(redirected ? 'redirect' : 'request', url, { decision, source:redirected?'server_redirect':'will_navigate', popup:!!record });
       if (decision === 'allow') {
         const host = httpsURL(url)?.hostname;
         const isMetaRedirectAuth = redirected && host && META_AUTH_HOSTS.includes(host);

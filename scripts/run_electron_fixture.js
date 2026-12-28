@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const fixture = process.argv[2];
-if (!['electron_lifecycle', 'electron_shell', 'electron_updates'].includes(fixture)) throw new Error('unknown_fixture');
+if (!['electron_lifecycle', 'electron_shell', 'electron_updates', 'electron_messenger_startup'].includes(fixture)) throw new Error('unknown_fixture');
 const prefix = fixture === 'electron_shell' ? 'vxchat_shell_fixture_' : 'vxchat_electron_fixture_';
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 const child = spawn(process.execPath, [require.resolve('electron/cli.js'), path.join(__dirname, '..', 'tests', `${fixture}.js`)], {

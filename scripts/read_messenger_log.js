@@ -16,6 +16,20 @@ function activity(rows) {
     firstErrorUtc:firstError===undefined?undefined:new Date(firstError).toISOString()
   }));
 }
+const {cleanStartup,restoreStarts}=require('../src/main/messenger_startup');
+function summarize(s) {
+  if(!s) return null;
+  const {time,...out}=s;
+  out.openUtc=new Date(time).toISOString();
+  for(const field of Object.keys(out)) if(field.startsWith('first')||field==='checkpointLoaded'||field==='storeChecked') {
+    if(out[field]!=null) {
+      out[field+'Utc']=new Date(out[field]).toISOString();
+      out[field+'Ms']=out[field]-time;
+    }
+    delete out[field];
+  }
+  return out;
+}
 const mode = process.argv[2] || '--release';
 if (!['--release','--dev'].includes(mode)) throw Error('Use --release or --dev');
 const profile = mode === '--dev' ? 'chromium_dev' : 'chromium_v2';
@@ -35,6 +49,9 @@ try {
   console.log(JSON.stringify({ profile, status:'ok', enabled:raw.enabled === true,
     last_writer:{app:version(raw.version), electron:version(raw.electron)},
     activity:activity(raw.activity),checkpointActivity:activity(raw.checkpointActivity),
+    checkpointStart:summarize(cleanStartup(raw.checkpointStart)),
+    normalStarts:restoreStarts(raw.normalStarts).map(summarize),
+    activeAtLastWrite:restoreStarts(raw.activeStarts).map(summarize),
     trigger, incident:incident.slice(-40), recent:after.slice(-40) }, null, 2));
 } catch (error) {
   console.log(JSON.stringify({profile, status:error.code === 'ENOENT' ? 'missing' : 'unreadable'}));
