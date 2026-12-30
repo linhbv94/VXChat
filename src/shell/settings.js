@@ -66,6 +66,7 @@ document.querySelectorAll('.vx_settings_tab').forEach(tabBtn => {
     });
     const target = document.getElementById(`panel-${tabName}`);
     if (target) target.classList.remove('is-hidden');
+    if(tabName==='storage') storagePanel.refresh();
   };
 });
 
@@ -74,7 +75,7 @@ document.getElementById('btn-close').onclick = () => void command({ action: 'win
 
 // Reset defaults: restores system theme, preserves current language per ST-08
 document.getElementById('btn-reset').onclick = () => {
-  void command({ action: 'preferences_reset' });
+  void command({ action: 'preferences_reset' }).then(ok=>{if(ok) storagePanel.refresh();});
 };
 
 // Keyboard escape to close
@@ -164,6 +165,7 @@ async function renderMessengerLog(operation = 'status') {
   if (log?.count || log?.failed || !log) add('clear','Dừng và xóa nhật ký','Stop and clear log');
 }
 function businessLabels() {
+  storagePanel.language(currentLang);
   void renderMessengerLog();
   renderBrowserPreferences();
   const en = currentLang === 'en';

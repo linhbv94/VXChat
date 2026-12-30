@@ -229,6 +229,27 @@ ready.then(async () => {
   assert.equal((await shell.executeJavaScript('window.vxchat.command({ action:"messenger_log", operation:"start" })')).ok, false);
   assert.equal((await settings.executeJavaScript('window.vxchat.command({ action:"messenger_log", operation:"status" })')).log.enabled, false);
   assert.equal((await settings.executeJavaScript('window.vxchat.command({ action:"messenger_log", operation:"start" })')).log.enabled, true);
+  assert.equal((await shell.executeJavaScript('window.vxchat.command({action:"storage_clear",id:"all"})')).ok,false);
+  const storageUI=await settings.executeJavaScript(`(async()=>{
+    document.querySelector('[data-tab="storage"]').click();
+    const wait=async()=>{for(let i=0;i<200;i++){
+      if(!document.querySelector('#storage-limit').disabled)return;
+      await new Promise(r=>setTimeout(r,30));
+    }throw Error('storage timed out '+document.querySelector('#storage-status').innerText);};
+    await wait();
+    const days=document.querySelector('#storage-days');
+    if(days.value!=='14'||document.querySelector('#storage-limit').value!=='2000') throw Error('incorrect storage defaults');
+    days.value='7';days.dispatchEvent(new Event('change'));await wait();
+    const result=await window.vxchat.command({action:'storage_get'});
+    const panel=document.querySelector('#panel-storage');
+    const ui={days:result.storage.days,rows:document.querySelectorAll('#storage-list button').length,
+      visible:panel.offsetHeight>0,overflow:panel.scrollWidth>panel.clientWidth+1};
+    days.value='0';days.dispatchEvent(new Event('change'));await wait();
+    document.querySelector('[data-tab="general"]').click();
+    return ui;
+  })()`);
+  console.log('Storage panel',storageUI);
+  assert.ok(storageUI.visible&&!storageUI.overflow&&storageUI.days===7&&storageUI.rows>=5);
   const settingsUI = await settings.executeJavaScript(`(() => ({
     hasShortcutsTab: Boolean(document.querySelector('[data-tab="shortcuts"]')),
     hasAccountsCard: Boolean(document.querySelector('#accounts-title')),

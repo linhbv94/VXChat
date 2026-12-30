@@ -7,8 +7,12 @@ function files(directory) {
 }
 for (const file of [...files('src'), ...files('scripts'), ...files('tests')].filter(f => f.endsWith('.js'))) execFileSync(process.execPath, ['--check', file]);
 const active = files('src').map(file => fs.readFileSync(file, 'utf8')).join('\n');
-for (const forbidden of ['messNotificationBridge', 'chat_bubble.css', 'notification_observer.js', 'navigator.userAgent', 'clearStorageData(', 'clearCache(']) {
+for (const forbidden of ['messNotificationBridge', 'chat_bubble.css', 'notification_observer.js', 'navigator.userAgent', 'clearStorageData(', 'clearData(']) {
   if (active.includes(forbidden)) throw new Error(`legacy_behavior_in_active_runtime: ${forbidden}`);
+}
+for(const file of files('src').filter(f=>f.endsWith('.js'))) {
+  const calls=fs.readFileSync(file,'utf8').match(/\bclear(?:CodeCaches|Cache)\s*\(/g)||[];
+  if(calls.length && file!==path.join('src','main','storage.js')) throw Error('unexpected_cache_clear: '+file);
 }
 if (require('../package.json').main !== 'src/main/app.js') throw new Error('incorrect_engine_entry');
 console.log('Active JS syntax, engine entry and legacy/theme separation PASS.');

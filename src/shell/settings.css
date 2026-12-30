@@ -21,3 +21,16 @@ html, body {margin:0;padding:0;width:100%;height:100%;overflow:hidden;user-selec
 .browser-preference-row select { color:inherit; background:var(--vx-settings-surface, transparent); border:1px solid currentColor; border-radius:6px; padding:4px 8px; }
 .browser-preference-row:has(input[type="checkbox"]) { justify-content:flex-start; }
 #download-directory { overflow-wrap:anywhere; }
+
+#panel-storage .storage-line {display:flex;align-items:center;gap:10px;justify-content:space-between;min-height:34px;font-size:13px;}
+#panel-storage .storage-line + .storage-line {margin-top:5px;}
+#panel-storage button,#panel-storage select {font:inherit;font-size:12px;color:var(--vxs_text);background:var(--vxs_bg);border:1px solid var(--vxs_border);border-radius:7px;padding:5px 10px;cursor:pointer;white-space:nowrap;}
+#panel-storage button:enabled:hover {border-color:var(--vxs_text);}
+#panel-storage :disabled {opacity:.48;cursor:default;}
+#panel-storage select {min-width:120px;}
+#storage-total {font-size:26px;letter-spacing:-.7px;font-variant-numeric:tabular-nums;}
+#storage-list .storage-line {border-top:1px solid var(--vxs_border);padding-top:5px;}
+#storage-list span:first-child {flex:1;min-width:0;overflow-wrap:anywhere;}
+#storage-list small {display:block;color:var(--vxs_text_muted);font-size:11px;}
+#storage-list span:nth-child(2) {font-variant-numeric:tabular-nums;}
+#storage-status {font-size:12px;line-height:1.5;}

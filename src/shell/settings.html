@@ -21,6 +21,10 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
           <span id="tab-nav-services">Dịch vụ</span>
         </button>
+        <button class="vx_settings_tab" data-tab="storage" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 16h.01"/><path d="M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><path d="M21.946 12.013H2.054"/><path d="M6 16h.01"/></svg>
+          <span id="tab-nav-storage">Dung lượng</span>
+        </button>
         <button class="vx_settings_tab" data-tab="shortcuts" type="button">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></svg>
           <span id="tab-nav-shortcuts">Phím tắt</span>
@@ -65,6 +69,24 @@
         </section>
 
         <!-- Shortcuts Panel -->
+        <section id="panel-storage" class="vx_settings_stack is-hidden">
+          <div class="vx_settings_card">
+            <div class="storage-line"><h3 class="vx_settings_heading" id="storage-title"></h3><button id="storage-refresh" type="button"></button></div>
+            <div class="storage-line"><strong id="storage-total">…</strong><button id="storage-clear" type="button"></button></div>
+            <p class="shortcuts-desc" id="storage-note"></p>
+            <div id="storage-status" role="status"></div>
+          </div>
+          <div class="vx_settings_card">
+            <h3 class="vx_settings_heading" id="storage-auto"></h3>
+            <label class="storage-line"><span id="storage-limit-label"></span><select id="storage-limit"></select></label>
+            <label class="storage-line"><span id="storage-days-label"></span><select id="storage-days"></select></label>
+            <p class="shortcuts-desc" id="storage-hint"></p>
+          </div>
+          <div class="vx_settings_card">
+            <h3 class="vx_settings_heading" id="storage-services"></h3>
+            <div id="storage-list"></div>
+          </div>
+        </section>
         <section id="panel-shortcuts" class="vx_settings_stack is-hidden">
           <div class="vx_settings_card">
             <h3 id="shortcuts-app-title" class="vx_settings_heading">Cửa sổ &amp; Toàn ứng dụng</h3>
@@ -129,6 +151,7 @@
 
   <script src="shared/settings_copy.js"></script>
   <script src="shared/settings_ui.js"></script>
+  <script src="storage.js"></script>
   <script src="settings.js"></script>
   <script src="update_view.js"></script>
 </body>

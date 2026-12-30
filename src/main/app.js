@@ -187,6 +187,9 @@ async function createWindow() {
   windowClosing = false; windowClosePending = false;
   policy = new SessionPolicy({ session, dialog, window, resolveOwner: wc => owners.get(wc), permissionStore, downloads, systemPreferences: electron.systemPreferences, getLanguage, contentsFromFrame: frame => electron.webContents.fromFrame(frame), selectDisplaySource: createDisplayPicker({ desktopCapturer: electron.desktopCapturer, Menu, window, getLanguage }) });
   engine = new TabEngine({ store, profileStore, permissionStore, onChange: changed, createOwner: args => new ContentOwner({ ...args, messengerLog: args.instance.service_id === 'messenger' ? messengerLog : null, electron, window, sessionPolicy: policy, register: (wc, owner) => {owners.set(wc, owner);diagnostics.register(wc,owner);wc.on('before-input-event',dismissDownloadPanel);wc.on('input-event',dismissOnContentInput);wc.on('context-menu',hideDownloadPanel);wc.on('focus',hideDownloadPanel);}, unregister: wc => {owners.delete(wc);wc.removeListener('before-input-event',dismissDownloadPanel);wc.removeListener('input-event',dismissOnContentInput);wc.removeListener('context-menu',hideDownloadPanel);wc.removeListener('focus',hideDownloadPanel);}, changed, getLanguage, serviceState, getMessengerCompact: () => preferences.snapshot().messenger_compact, getZoom: id => { const z = preferences.snapshot().zoom_levels; const inst = engine?.state?.instances?.find(i => i.id === id); return z[id] || (inst && z[`default_${inst.service_id}`]) || 1; }, getChromeHeight: () => contentTop, getStartURL: id => id === 'slack' ? preferences.snapshot().slack_workspace_url : null }) });
+  const {Storage,services}=require('./storage');
+  const storage=new Storage({root,session,list:()=>services(engine.state,profileStore.snapshot())});
+  storage.start();
   let boundsTimer = null;
   const scheduleBoundsSave = () => {
     if (boundsTimer) clearTimeout(boundsTimer);
@@ -220,6 +223,9 @@ async function createWindow() {
   };
   ipc = installIPC({ ipcMain, shellContents: shellView.webContents, shellURL: pathToFileURL(shellFile).href, engine, onSettings: () => { downloadPanel?.hide(); openUtility('settings'); }, dispatch: async (command, client) => {
     switch (command.action) {
+      case 'storage_get':
+      case 'storage_save':
+      case 'storage_clear': return {storage:await storage.run(command)};
       case 'messenger_log': {
         const log = messengerLog.control(command.operation);
         diagnostics.sync();
@@ -242,7 +248,7 @@ async function createWindow() {
       case 'preferences_get': return { preferences: preferences.snapshot() };
       case 'preferences_update': return savePreferences(() => preferences.update(command.patch));
       case 'preferences_migrate': return savePreferences(() => preferences.migrate(command.patch));
-      case 'preferences_reset': return savePreferences(() => preferences.reset());
+      case 'preferences_reset': await storage.run({action:'storage_reset'}); return savePreferences(() => preferences.reset());
       case 'zoom_update': {
         if (!engine.state.instances.some(i => i.id === command.instance_id)) throw new Error('invalid_preferences');
         return savePreferences(() => preferences.update({ zoom_levels: { ...preferences.snapshot().zoom_levels, [command.instance_id]:command.factor } }));
@@ -394,6 +400,7 @@ async function createWindow() {
     downloadPanel?.dispose(); downloadPanel = null;
     updateNotice?.dispose(); updateNotice = null;
     ipc?.(); ipc = null;
+    storage.dispose();
     diagnostics.dispose();
     engine?.dispose(); engine = null;
     downloads?.dispose(); downloads = null;
