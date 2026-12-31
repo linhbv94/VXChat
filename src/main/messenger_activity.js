@@ -25,7 +25,7 @@ const errors=new Map([
   ['net::ERR_INTERNET_DISCONNECTED','offline'],['net::ERR_NETWORK_CHANGED','changed'],
   ['net::ERR_ABORTED','aborted']
 ]);
-function observeMessenger(log,electron) {
+function observeMessenger(log,electron,webSessions) {
   const sessions=new Map();
   let listening=false;
   function record(event) {
@@ -63,6 +63,7 @@ function observeMessenger(log,electron) {
         api[hook](filter,d=>{
           if(!log.enabled || !entry.ids.has(d.webContentsId) || d.fromCache) return;
           if(!['mainFrame','xhr','webSocket','ping'].includes(d.resourceType)) return;
+          if(hook==='onErrorOccurred' && webSessions?.wasCancelled(ses,d.id)) return;
           const key=hook==='onSendHeaders'?(d.resourceType==='webSocket'?'ws':'sent'):
             hook==='onErrorOccurred'?(errors.get(d.error)||'other'):
             [401,403].includes(d.statusCode)?'auth':d.statusCode>=400?'http':'reply';

@@ -617,6 +617,19 @@ ready.then(async () => {
   assert.equal(callContents.getUserAgent(), remote.getUserAgent());
   assert.equal(remote.getUserAgent(), electron.app.userAgentFallback);
   assert.equal(await callContents.executeJavaScript('navigator.userAgent'), await remote.executeJavaScript('navigator.userAgent'));
+  phase='messenger_web_call_continuation';
+  const callExternal=electron.shell.openExternal;
+  const callEscapes=[];
+  electron.shell.openExternal=async url=>callEscapes.push(url);
+  try {
+    const target='https://web.facebook.com/groupcall/fixture/?call_id=synthetic';
+    const loaded=once(callContents,'did-finish-load');
+    await callContents.executeJavaScript('location.assign('+JSON.stringify(target)+')');
+    await loaded;
+    assert.equal(callContents.getURL(),target);
+    assert.equal(callContents.session,remote.session);
+    assert.deepEqual(callEscapes,[]);
+  } finally {electron.shell.openExternal=callExternal;}
   const callClosed = once(callWindow, 'closed');
   assert.equal(callWindow.getParentWindow(),null); assert.equal(callWindow.isAlwaysOnTop(),false); assert.equal(callWindow.isModal(),false); callWindow.close();
   await callClosed;
@@ -675,6 +688,28 @@ ready.then(async () => {
     for (let n = 0; n < 30 && !opened.length; n++) await new Promise(resolve => setTimeout(resolve, 20));
     assert.deepEqual(opened, ['https://example.test/article']); assert.equal(remote.getURL(), 'https://www.facebook.com/messages/t');
   } finally { electron.shell.openExternal = originalOpen; }
+  phase='messenger_web_chat_redirect';
+  const redirectedOutside=[];
+  electron.shell.openExternal=async url=>redirectedOutside.push(url);
+  try {
+    partition.protocol.unhandle('https');
+    await partition.protocol.handle('https',request=>{
+      const u=new URL(request.url);
+      if(u.hostname==='www.facebook.com' && u.pathname.startsWith('/messages/'))
+        return new Response('',{status:302,headers:{Location:'https://web.facebook.com'+u.pathname}});
+      return new Response('<!doctype html><div id="global">home</div>',{headers:{'content-type':'text/html'}});
+    });
+    for(const path of ['/messages/t','/messages/e2ee/t/123']) {
+      await remote.loadURL('https://www.facebook.com'+path);
+      assert.equal(remote.getURL(),'https://web.facebook.com'+path);
+      const loaded=once(remote,'did-finish-load');
+      await shell.executeJavaScript('window.vxchat.command({action:"reload",tab_id:'+JSON.stringify(tabID)+'})');
+      await loaded;
+      assert.equal(remote.getURL(),'https://web.facebook.com'+path);
+    }
+    assert.deepEqual(redirectedOutside,[]);
+    console.log('Messenger web host PASS chat redirects, reload and groupcall continuation');
+  } finally {electron.shell.openExternal=originalOpen;}
   phase = 'reset_setup';
   const resetLoaded = once(remote, 'did-finish-load'); await shell.executeJavaScript(`window.vxchat.command({ action: "setup_reset", tab_id: ${JSON.stringify(tabID)} })`); await resetLoaded;
   assert.equal(remote.getURL(), 'https://www.facebook.com/'); assert.notEqual(await remote.executeJavaScript('getComputedStyle(document.querySelector("#global")).display'), 'none');

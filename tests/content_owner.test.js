@@ -254,3 +254,32 @@ test('Messenger logging never attaches to other services even when enabled', () 
   owner.dispose();
   assert.deepEqual(events, ['open','closed']);
 });
+
+test('Messenger web host keeps chat redirects and groupcall continuation scoped',async()=>{
+  const {owner,wc}=fixture('messenger');
+  const external=[];
+  owner.electron.shell.openExternal=async url=>external.push(url);
+  wc.url='https://www.facebook.com/messages/t';
+  wc.emit('did-finish-load');
+  await owner.confirmSetup();
+  const base='https://web.facebook.com';
+  const allow={preventDefault(){assert.fail('blocked Messenger continuation');}};
+  for(const path of ['/messages/t','/messages/e2ee/t/123']) {
+    wc.emit('will-redirect',allow,base+path);
+    wc.url=base+path;wc.emit('did-finish-load');
+    assert.ok(owner.snapshot().setup.confirmed);
+  }
+  const call=new Child('https://www.facebook.com/groupcall/123/');
+  wc.emit('did-create-window',call,{url:call.webContents.getURL()});
+  call.webContents.emit('did-finish-load');
+  const next=base+'/groupcall/123/?call_id=fixture';
+  call.webContents.emit('will-navigate',allow,next);
+  call.webContents.url=next;
+  call.webContents.emit('did-finish-load');
+  assert.equal(call.isDestroyed(),false);
+  assert.deepEqual(external,[]);
+  for(const url of [base+'/notifications/',base+'/feed/',base+'/groupcall/123/',
+    'https://web.facebook.com.example.test/messages/t','https://other.facebook.com/messages/t',
+    'https://web.facebook.com:8443/messages/t']) assert.equal(owner.decision(url),'external');
+  owner.dispose();
+});

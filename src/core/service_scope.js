@@ -1,6 +1,6 @@
 'use strict';
 const { httpsURL, externalWebURL } = require('./services');
-const MESSENGER_HOSTS = ['facebook.com', 'www.facebook.com', 'messenger.com', 'www.messenger.com'];
+const MESSENGER_HOSTS = ['facebook.com', 'www.facebook.com', 'web.facebook.com', 'messenger.com', 'www.messenger.com'];
 const META_AUTH_HOSTS = ['auth.meta.com', 'accountscenter.facebook.com'];
 const MESSENGER_CHAT_PATH = /^\/(?:messages|messenger_media)(?:\/|$)/;
 const AUTH_PATH = /(?:^|\/)(?:login|signin|sign-in|auth|oauth|sso|checkpoint|recover|verify|authorize|two_step_verification|authentication|challenge)(?:\.php)?(?:\/|$)|^\/(?:account\/status|privacy\/consent|consent)(?:\/|$)/i;

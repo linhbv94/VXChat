@@ -149,10 +149,11 @@ function buildMenu() {
     { label: t('edit'), submenu: ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll'].map(role => ({ label: t(role), role })) }, { role: 'windowMenu' }
   ]));
 }
+let webSessions;
 async function createWindow() {
   const root = app.getPath('userData'); fs.mkdirSync(root, { recursive: true });
   const messengerLog = new MessengerLog(path.join(root, 'messenger_log.json'), app.getVersion());
-  const diagnostics=observeMessenger(messengerLog,electron);
+  const diagnostics=observeMessenger(messengerLog,electron,webSessions);
   const prefFile = path.join(root, 'preferences_v1.json');
   preferences = await recoverable(prefFile, () => new PreferencesStore(prefFile), () => ({ ...DEFAULTS })); if (!preferences) return;
   const permissionFile = path.join(root, 'permissions_v1.json');
@@ -185,10 +186,10 @@ async function createWindow() {
   const completionTracker=createDownloadFeedbackTracker({onCue:()=>{ if (contentTop === 68) downloadPanel?.show(); }});completionTracker.update([]);
   downloads = new DownloadRegistry({ shell: electron.shell, directory: app.getPath('downloads'), getPreferences: () => preferences.snapshot(), changed: () => {const records=downloads.snapshot();ipc?.broadcast('downloads',records);completionTracker.update(records);} });
   windowClosing = false; windowClosePending = false;
-  policy = new SessionPolicy({ session, dialog, window, resolveOwner: wc => owners.get(wc), permissionStore, downloads, systemPreferences: electron.systemPreferences, getLanguage, contentsFromFrame: frame => electron.webContents.fromFrame(frame), selectDisplaySource: createDisplayPicker({ desktopCapturer: electron.desktopCapturer, Menu, window, getLanguage }) });
+  policy = new SessionPolicy({ session:webSessions, dialog, window, resolveOwner: wc => owners.get(wc), permissionStore, downloads, systemPreferences: electron.systemPreferences, getLanguage, contentsFromFrame: frame => electron.webContents.fromFrame(frame), selectDisplaySource: createDisplayPicker({ desktopCapturer: electron.desktopCapturer, Menu, window, getLanguage }) });
   engine = new TabEngine({ store, profileStore, permissionStore, onChange: changed, createOwner: args => new ContentOwner({ ...args, messengerLog: args.instance.service_id === 'messenger' ? messengerLog : null, electron, window, sessionPolicy: policy, register: (wc, owner) => {owners.set(wc, owner);diagnostics.register(wc,owner);wc.on('before-input-event',dismissDownloadPanel);wc.on('input-event',dismissOnContentInput);wc.on('context-menu',hideDownloadPanel);wc.on('focus',hideDownloadPanel);}, unregister: wc => {owners.delete(wc);wc.removeListener('before-input-event',dismissDownloadPanel);wc.removeListener('input-event',dismissOnContentInput);wc.removeListener('context-menu',hideDownloadPanel);wc.removeListener('focus',hideDownloadPanel);}, changed, getLanguage, serviceState, getMessengerCompact: () => preferences.snapshot().messenger_compact, getZoom: id => { const z = preferences.snapshot().zoom_levels; const inst = engine?.state?.instances?.find(i => i.id === id); return z[id] || (inst && z[`default_${inst.service_id}`]) || 1; }, getChromeHeight: () => contentTop, getStartURL: id => id === 'slack' ? preferences.snapshot().slack_workspace_url : null }) });
   const {Storage,services}=require('./storage');
-  const storage=new Storage({root,session,list:()=>services(engine.state,profileStore.snapshot())});
+  const storage=new Storage({root,session:webSessions,list:()=>services(engine.state,profileStore.snapshot())});
   storage.start();
   let boundsTimer = null;
   const scheduleBoundsSave = () => {
@@ -433,7 +434,11 @@ async function showOrReopenWindow() {
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { void showOrReopenWindow(); });
-  createWindowPromise = app.whenReady().then(() => createWindow());
+  createWindowPromise = app.whenReady().then(() => {
+    webSessions=require('./service_sleep').serviceSessions(session,electron.powerMonitor);
+    app.once('will-quit',()=>webSessions.dispose());
+    return createWindow();
+  });
   const ready = createWindowPromise.finally(() => { createWindowPromise = null; });
   module.exports.ready = ready;
   ready.catch(error => { if (qaProfile) { console.error(error.stack); app.exit(1); return; } dialog.showErrorBox('VXChat', t('startupFailed')); quitting = true; engine?.dispose(); downloads?.dispose(); app.quit(); });
